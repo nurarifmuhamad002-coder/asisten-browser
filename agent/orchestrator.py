@@ -1321,6 +1321,39 @@ class AgentOrchestrator:
         self.state = "RUNNING"
         await self._sync_state()
 
+    @staticmethod
+    def _parse_nik_block(text: str) -> dict:
+        """Ambil pasangan 'Kunci : Nilai' dari teks bebas (hasil OCR KTP/surat)."""
+        import re as _re
+        out = {}
+        keymap = {
+            "NIK": "NIK", "NAMA": "Nama",
+            "TEMPAT/TGL LAHIR": "Tempat/Tgl Lahir",
+            "TEMPAT TGL LAHIR": "Tempat/Tgl Lahir",
+            "JENIS KELAMIN": "Jenis Kelamin",
+            "ALAMAT": "Alamat", "RT/RW": "RT/RW",
+            "KELURAHAN/DESA": "Kelurahan/Desa", "KEL/DESA": "Kelurahan/Desa",
+            "KECAMATAN": "Kecamatan", "AGAMA": "Agama",
+            "PEKERJAAN": "Pekerjaan",
+            "KEWARGANEGARAAN": "Kewarganegaraan",
+            "BERLAKU HINGGA": "Berlaku Hingga",
+            "GOLONGAN DARAH": "Golongan Darah",
+            "STATUS PERKAWINAN": "Status Perkawinan",
+        }
+        for line in text.splitlines():
+            ln = line.strip().lstrip("\u2022-*").strip()
+            if ":" not in ln:
+                continue
+            k, _, v = ln.partition(":")
+            k_norm = _re.sub(r"[*_\s]+", " ", k).strip().upper()
+            v = v.strip().strip("*").strip()
+            for ck, canon in keymap.items():
+                if k_norm == ck or k_norm.startswith(ck):
+                    if v and canon not in out:
+                        out[canon] = v
+                    break
+        return out
+
     async def _execute_with_guardrails(
         self,
         step_num: int,
@@ -1763,37 +1796,6 @@ class AgentOrchestrator:
             from agent import letter_builder as _lb
             from agent import pdf_editor as _pe
 
-            def _parse_nik_block(text: str) -> dict:
-                """Ambil pasangan 'Kunci : Nilai' dari teks bebas (hasil OCR KTP)."""
-                import re as _re
-                out = {}
-                keymap = {
-                    "NIK": "NIK", "NAMA": "Nama",
-                    "TEMPAT/TGL LAHIR": "Tempat/Tgl Lahir",
-                    "TEMPAT TGL LAHIR": "Tempat/Tgl Lahir",
-                    "JENIS KELAMIN": "Jenis Kelamin",
-                    "ALAMAT": "Alamat", "RT/RW": "RT/RW",
-                    "KELURAHAN/DESA": "Kelurahan/Desa", "KEL/DESA": "Kelurahan/Desa",
-                    "KECAMATAN": "Kecamatan", "AGAMA": "Agama",
-                    "PEKERJAAN": "Pekerjaan",
-                    "KEWARGANEGARAAN": "Kewarganegaraan",
-                    "BERLAKU HINGGA": "Berlaku Hingga",
-                    "GOLONGAN DARAH": "Golongan Darah",
-                    "STATUS PERKAWINAN": "Status Perkawinan",
-                }
-                for line in text.splitlines():
-                    ln = line.strip().lstrip("•-*").strip()
-                    if ":" not in ln:
-                        continue
-                    k, _, v = ln.partition(":")
-                    k_norm = _re.sub(r"[*_\s]+", " ", k).strip().upper()
-                    v = v.strip().strip("*").strip()
-                    for ck, canon in keymap.items():
-                        if k_norm == ck or k_norm.startswith(ck):
-                            if v and canon not in out:
-                                out[canon] = v
-                            break
-                return out
             try:
                 dest_name = str(action.get("output") or action.get("filename") or "").strip()
                 if not dest_name:
@@ -1810,12 +1812,12 @@ class AgentOrchestrator:
                         memo_key = f"ocr_{src_know}"
                         blob = self.memory_notes.get(memo_key) or self.memory_notes.get(str(src_know)) or ""
                         if blob:
-                            raw_data = _parse_nik_block(blob)
+                            raw_data = self._parse_nik_block(blob)
                     # fallback: cari di memori mana pun yang punya NIK
                     if not raw_data:
                         for k, v in self.memory_notes.items():
                             if isinstance(v, str) and "NIK" in v.upper():
-                                raw_data = _parse_nik_block(v)
+                                raw_data = self._parse_nik_block(v)
                                 if raw_data:
                                     break
                 if isinstance(raw_data, list):
@@ -1900,6 +1902,81 @@ class AgentOrchestrator:
                 )
             except Exception as exc:
                 return f"❌ Gagal membuat surat: {str(exc)[:180]}"
+
+        # ============ ISI PDF ASLI (hasil scan): nilai masuk ke kolom yang benar ============
+        if act_name in ("pdf_fill_scanned", "isi_pdf_scan"):
+            from agent import pdf_editor as _pfe
+            try:
+                src_name = str(action.get("filename") or action.get("source") or "").strip()
+                try:
+                    src_path = self.file_manager.get_file_path(src_name)
+                except FileNotFoundError:
+                    return f"❌ File '{src_name}' tidak ada di workspace."
+
+                out_name = str(action.get("output") or "").strip() or f"{src_path.stem}_terisi.pdf"
+                out_path = self.file_manager._safe_path(out_name)
+
+                values = action.get("data") or action.get("values") or action.get("fields") or {}
+                if not isinstance(values, dict) or not values:
+                    # coba ambil otomatis dari memori OCR KTP
+                    blob = ""
+                    for k, v in self.memory_notes.items():
+                        if isinstance(v, str) and "NIK" in v.upper():
+                            blob = v
+                            break
+                    if blob:
+                        values = self._parse_nik_block(blob)
+                    if not values:
+                        return (
+                            "❌ Tidak ada data untuk diisikan. Sebutkan datanya, atau baca dulu "
+                            "KTP-nya dengan aksi pdf_ocr."
+                        )
+
+                page = int(action.get("page", 1))
+                overrides = action.get("overrides") or {}
+                res = _pfe.fill_scanned_form_v2(
+                    src_path, out_path, {str(k): str(v) for k, v in values.items()},
+                    page=page,
+                    size=float(action.get("size", 10)),
+                    overrides={k: list(v) for k, v in overrides.items()} if overrides else None,
+                )
+
+                if out_name not in self._created_files_this_run:
+                    self._created_files_this_run.append(out_name)
+                await self.broadcast({"type": "files_updated", "files": self.file_manager.list_files()})
+
+                # preview visual wajib
+                preview_ok = False
+                try:
+                    png = _pfe._render_pdf_page_png(out_path, page, dpi=130)
+                    import base64 as _b64b
+                    if self.telegram and hasattr(self.telegram, "send_photo_b64"):
+                        cid = self.telegram.active_chat_ids[0] if self.telegram.active_chat_ids else 0
+                        await self.telegram.send_photo_b64(
+                            cid, _b64b.b64encode(png).decode(),
+                            f"👁️ Preview '{out_name}' — cek dulu apakah semua isian sudah di tempatnya.",
+                        )
+                        preview_ok = True
+                except Exception:
+                    pass
+
+                if self.telegram and "/" not in out_name:
+                    await self.telegram.notify_file(out_name, out_path.read_bytes())
+
+                miss = res.get("missing_in_document") or []
+                note = ""
+                if miss:
+                    note = f" ⚠️ Label tidak ditemukan di dokumen: {', '.join(miss)} — perlu posisi manual."
+                return (
+                    f"✅ PDF ASLI terisi: '{src_name}' -> '{res['file']}'. "
+                    f"{len(res['placed'])} kolom terisi ({res['labels_on_line']} tepat di atas garis isian)."
+                    + (" Preview gambar sudah dikirim. " if preview_ok else " ")
+                    + "FILE SUDAH ADA DI DISK." + note
+                )
+            except _pfe.PdfEditError as exc:
+                return f"❌ {exc}"
+            except Exception as exc:
+                return f"❌ Gagal mengisi PDF: {str(exc)[:180]}"
 
         if act_name in ("delete_file", "remove_file"):
             fname = str(action.get("filename") or action.get("path") or "").strip()

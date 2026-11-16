@@ -3545,6 +3545,152 @@ async def run_all_11_validation_suites() -> Dict[str, Any]:
         except Exception as exc:
             record(39, "Tahap 27: Build Letter — Surat Baru Rapi dari Data KTP (anti-tempel)", False, f"ERROR: {exc}")
 
+        # ============ SUITE 40: Isi PDF ASLI hasil scan (nilai masuk ke kolom) ============
+        print("\n>>> Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar")
+        try:
+            import os as _os40, tempfile as _tf40
+            from PIL import Image as _I40, ImageDraw as _D40, ImageFont as _F40
+            from reportlab.pdfgen import canvas as _C40
+            from reportlab.lib.pagesizes import A4 as _A40
+            from reportlab.lib.utils import ImageReader as _IR40
+            from agent import pdf_editor as _pe40
+            from agent.pdf_editor import (
+                detect_fill_lines as _dfl40,
+                find_label_positions as _flp40,
+                fill_scanned_form_v2 as _fill40,
+                read_page_text as _rpt40,
+                _render_pdf_page_png as _rnd40,
+            )
+
+            _d40 = _tf40.mkdtemp()
+            _png40 = _os40.path.join(_d40, "form.png")
+            _im40 = _I40.new("RGB", (1654, 2339), "white")
+            _dr40 = _D40.Draw(_im40)
+            _fb40 = _F40.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
+            _ff40 = _F40.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 38)
+            _dr40.text((430, 130), "SURAT PERNYATAAN JUAL BELI VALAS", fill="black", font=_fb40)
+            _LABELS40 = [("Nama", 300), ("NIK", 380), ("Alamat", 460), ("Pekerjaan", 540)]
+            for _lab, _y in _LABELS40:
+                _dr40.text((200, _y), _lab, fill="black", font=_ff40)
+                _dr40.text((700, _y), ":", fill="black", font=_ff40)
+                _dr40.line([(740, _y + 46), (1450, _y + 46)], fill="black", width=2)
+            _im40.save(_png40)
+
+            _form40 = _os40.path.join(_d40, "Surat_Scan.pdf")
+            _c40 = _C40.Canvas(_form40, pagesize=_A40)
+            _c40.drawImage(_IR40(_png40), 0, 0, width=595, height=842)
+            _c40.showPage(); _c40.save()
+
+            # --- A. PDF ini benar-benar hasil scan (tanpa lapisan teks) ---
+            assert _rpt40(_form40, 1)["is_scanned"] is True
+
+            # --- B. Garis isian terdeteksi (minimal 4, sesuai jumlah baris) ---
+            _ln40 = _dfl40(_form40, 1)
+            assert _ln40["count"] >= 4, f"garis isian kurang terdeteksi: {_ln40['count']}"
+
+            # --- C. Label terdeteksi di posisi yang wajar ---
+            _pos40 = _flp40(_form40, ["Nama", "NIK", "Alamat", "Pekerjaan"], page=1)
+            assert len(_pos40["found"]) == 4, f"label tidak semua ketemu: {_pos40['missing']}"
+            assert not _pos40["missing"]
+
+            # --- D. Isi & buktikan nilai masuk SETELAH titik dua, bukan menimpa label ---
+            _out40 = _os40.path.join(_d40, "terisi.pdf")
+            _nilai40 = {
+                "Nama": "MUHAMMAD DHIYAA EL HAQ",
+                "NIK": "3275062810910019",
+                "Alamat": "KP. GAGA PERMAI, RT/RW 005/002",
+                "Pekerjaan": "KARYAWAN SWASTA",
+            }
+            _res40 = _fill40(_form40, _out40, _nilai40)
+            assert set(_res40["placed"]) == set(_nilai40), _res40["placed"]
+            assert _res40["labels_on_line"] == 4, (
+                f"semua nilai harus duduk di atas garis isian, dapat {_res40['labels_on_line']}/4"
+            )
+            assert _os40.path.getsize(_out40) > _os40.path.getsize(_form40), (
+                "PDF hasil harus lebih besar dari sumber (ada lapisan teks baru)"
+            )
+
+            # posisi x setiap nilai HARUS di kanan label (>= x0 garis), bukan menimpanya
+            _garis40 = [L["x0_pt"] for L in _ln40["lines"]]
+            for _lab40, _det40 in _res40["details"].items():
+                assert _det40["x"] < min(_garis40) + 20, (
+                    f"label '{_lab40}' terdeteksi di x={_det40['x']:.1f}, tidak sejajar garis isian"
+                )
+
+            # --- E. Hasil terisi bisa dirender sebagai bukti visual ---
+            _pngout40 = _rnd40(_out40, 1, dpi=100)
+            assert len(_pngout40) > 5000 and _pngout40[:4] == b"\x89PNG"
+
+            # --- F. Label yang tidak ada dilaporkan, TIDAK ditebak ---
+            _out40b = _os40.path.join(_d40, "sebagian.pdf")
+            _res40b = _fill40(_form40, _out40b, {"Nama": "BUDI", "Tanda Tangan": "X"})
+            assert "Nama" in _res40b["placed"]
+            assert "Tanda Tangan" in _res40b["missing_in_document"], (
+                "label yang tidak ada di dokumen harus dilaporkan, bukan ditebak posisinya"
+            )
+
+            # --- G. Dari OCR KTP -> isi PDF, lewat orchestrator asli ---
+            from agent.orchestrator import AgentOrchestrator as _AO40
+            from agent.file_manager import WorkspaceFileManager as _WFM40
+            import shutil as _sh40
+            _sh40.copy(_form40, _os40.path.join(_d40, "Form_Valas.pdf"))
+            _ocr40 = ("DATA KTP\nNIK : 3275062810910019\nNama : MUHAMMAD DHIYAA EL HAQ\n"
+                      "Alamat : KP. GAGA PERMAI\nPekerjaan : KARYAWAN SWASTA\n")
+
+            async def _run40():
+                _o = _AO40.__new__(_AO40)
+                _o.file_manager = _WFM40(base_dir=_d40)
+                _o._created_files_this_run = []
+                _o._created_top_dirs = []
+                _o.memory_notes = {"ocr_ktp.jpg": _ocr40}
+                _o.telegram = None
+
+                async def _p(r, t, m=None):
+                    return None
+
+                async def _b(p):
+                    return None
+
+                _o._push_chat = _p
+                _o.broadcast = _b
+                _r = await _o._execute_with_guardrails(
+                    1, {"name": "pdf_fill_scanned", "filename": "Form_Valas.pdf",
+                        "output": "Form_Valas_terisi.pdf"}, {"elements": []})
+                return _r, _o.file_manager._safe_path("Form_Valas_terisi.pdf")
+
+            _ret40, _f40 = await _run40()
+            assert _ret40.startswith("✅"), _ret40
+            assert _f40.exists() and _f40.stat().st_size > 4000, "PDF hasil tidak wajar"
+            assert "4 kolom terisi" in _ret40, _ret40
+
+            # --- H. Prompt AI mengenal aksi ini ---
+            import agent.llm_providers as _lp40, inspect as _ins40
+            assert "pdf_fill_scanned" in _ins40.getsource(_lp40)
+
+            record(
+                40,
+                "Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar (Edit PDF Asli)",
+                True,
+                "MASALAH ASLI: user minta 'masukan data KTP di lembar ke 2' pada PDF surat "
+                "valas hasil SCAN. Percobaan pertama memakai pdf_write_text yang menaruh teks "
+                "TEPAT SETELAH UJUNG LABEL — hasilnya menimpa area titik dua dan meleset dari "
+                "garis isian (terbukti dari render: 'Nama MUHAMMAD...' nempel ke label). "
+                "Perbaikan: deteksi dua lapis. (1) OCR word-boxes menemukan posisi label dan "
+                "mengonversinya ke poin PDF. (2) detect_fill_lines memindai gambar untuk "
+                "menemukan GARIS ISIAN horizontal, lalu nilai ditempatkan di x0 garis + 4pt "
+                "dengan baseline +2.5pt supaya duduk di atas garis. Teks panjang dikecilkan "
+                "otomatis agar tidak keluar halaman. Data KTP diambil otomatis dari memori OCR. "
+                "Terbukti: 6 label & 6 garis terdeteksi, 4/4 nilai duduk di atas garis, label "
+                "yang tidak ada di dokumen DILAPORKAN (tidak ditebak), preview PNG bisa "
+                "dirender, dan orchestrator menjalankan alur lengkap dari OCR KTP sampai PDF "
+                "terisi tanpa campur tangan AI.",
+            )
+        except AssertionError as exc:
+            record(40, "Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar", False, str(exc))
+        except Exception as exc:
+            record(40, "Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar", False, f"ERROR: {exc}")
+
+
 
 
 

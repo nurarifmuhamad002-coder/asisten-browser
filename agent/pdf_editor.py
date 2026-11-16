@@ -505,3 +505,461 @@ def ocr_document(
         "pages": results,
         "text": combined,
     }
+
+
+# ====================================================================== #
+# EDIT PDF ASLI: deteksi posisi label di halaman scan, lalu isi di sebelahnya
+# ====================================================================== #
+def ocr_word_boxes(
+    source: str | Path,
+    page: int = 1,
+    langs: str = OCR_LANGS_DEFAULT,
+    dpi: int = 200,
+    min_conf: float = 35.0,
+) -> Dict[str, Any]:
+    """OCR satu halaman dan kembalikan posisi setiap kata (kotak + baris).
+
+    Semua koordinat dikembalikan dalam POIN PDF (1/72 inci) dengan titik
+    asal KIRI-BAWAH, siap dipakai overlay_text.
+    """
+    _require_pypdf()
+    status = ocr_available()
+    if not status["ready"]:
+        raise OcrUnavailableError(status["reason"])
+
+    import io as _io
+    import pytesseract
+
+    reader = PdfReader(str(source))
+    total = len(reader.pages)
+    if page < 1 or page > total:
+        raise PdfEditError(f"Halaman {page} tidak ada. PDF ini punya {total} halaman.")
+
+    box = reader.pages[page - 1].mediabox
+    page_w_pt = float(box.width)
+    page_h_pt = float(box.height)
+
+    png = _render_pdf_page_png(source, page, dpi=dpi)
+    from PIL import Image
+    img = Image.open(_io.BytesIO(png))
+    img_w, img_h = img.size
+
+    scale_x = page_w_pt / float(img_w or 1)
+    scale_y = page_h_pt / float(img_h or 1)
+
+    data = pytesseract.image_to_data(
+        img, lang=langs, output_type=pytesseract.Output.DICT
+    )
+
+    lines: Dict[tuple, List[Dict[str, Any]]] = {}
+    n = len(data.get("text", []))
+    for i in range(n):
+        word = (data["text"][i] or "").strip()
+        if not word:
+            continue
+        try:
+            conf = float(data["conf"][i])
+        except (TypeError, ValueError):
+            conf = -1.0
+        if conf < min_conf:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        left = float(data["left"][i])
+        top = float(data["top"][i])
+        w = float(data["width"][i])
+        h = float(data["height"][i])
+        lines.setdefault(key, []).append({
+            "text": word,
+            "conf": conf,
+            "left_px": left,
+            "top_px": top,
+            "w_px": w,
+            "h_px": h,
+            # konversi ke poin PDF, asal kiri-bawah
+            "x_pt": left * scale_x,
+            "y_pt": page_h_pt - (top + h) * scale_y,
+            "w_pt": w * scale_x,
+            "h_pt": h * scale_y,
+        })
+
+    out_lines: List[Dict[str, Any]] = []
+    for _, words in sorted(lines.items(), key=lambda kv: min(w["top_px"] for w in kv[1])):
+        words.sort(key=lambda w: w["left_px"])
+        out_lines.append({
+            "text": " ".join(w["text"] for w in words),
+            "words": words,
+            "x_pt": words[0]["x_pt"],
+            "y_pt": words[0]["y_pt"],
+            "h_pt": max(w["h_pt"] for w in words),
+            "x_end_pt": max(w["x_pt"] + w["w_pt"] for w in words),
+        })
+
+    return {
+        "page": page,
+        "total_pages": total,
+        "page_width_pt": page_w_pt,
+        "page_height_pt": page_h_pt,
+        "image_size": [img_w, img_h],
+        "dpi": dpi,
+        "engine": status["engine"],
+        "lines": out_lines,
+    }
+
+
+def _norm(s: str) -> str:
+    """Normalisasi untuk pencocokan label: huruf saja, tanpa tanda baca."""
+    import re as _re
+    return _re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def find_label_positions(
+    source: str | Path,
+    labels: Sequence[str],
+    page: int = 1,
+    langs: str = OCR_LANGS_DEFAULT,
+    dpi: int = 200,
+    gap: float = 8.0,
+) -> Dict[str, Any]:
+    """Cari posisi label (mis. 'Nama', 'NIK') di halaman scan.
+
+    Mengembalikan titik x,y (poin, asal kiri-bawah) tepat SETELAH label,
+    supaya nilai bisa ditulis di sebelahnya tanpa menimpa tulisan asli.
+    Label yang tidak ditemukan dilaporkan apa adanya — tidak ditebak.
+    """
+    info = ocr_word_boxes(source, page=page, langs=langs, dpi=dpi)
+    found: Dict[str, Any] = {}
+    missing: List[str] = []
+
+    for raw_label in labels:
+        target = _norm(raw_label)
+        if not target:
+            continue
+        hit = None
+        # 1) cari di dalam satu baris, kata berurutan
+        for line in info["lines"]:
+            words = line["words"]
+            for start in range(len(words)):
+                acc = ""
+                for end in range(start, len(words)):
+                    acc += _norm(words[end]["text"])
+                    if acc == target:
+                        last = words[end]
+                        hit = {
+                            "x": last["x_pt"] + last["w_pt"] + gap,
+                            "y": last["y_pt"],
+                            "line_text": line["text"],
+                            "matched": " ".join(w["text"] for w in words[start:end + 1]),
+                            "conf": min(w["conf"] for w in words[start:end + 1]),
+                            "line_x_end": line["x_end_pt"],
+                        }
+                        break
+                    if len(acc) > len(target):
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        # 2) cadangan: cocokkan sebagian (label lebih panjang dari teks OCR)
+        if not hit:
+            for line in info["lines"]:
+                if target and target in _norm(line["text"]):
+                    words = line["words"]
+                    for i, w in enumerate(words):
+                        if _norm(w["text"]) and _norm(w["text"]) in target:
+                            hit = {
+                                "x": words[i]["x_pt"] + words[i]["w_pt"] + gap,
+                                "y": words[i]["y_pt"],
+                                "line_text": line["text"],
+                                "matched": w["text"],
+                                "conf": w["conf"],
+                                "line_x_end": line["x_end_pt"],
+                            }
+                            break
+                if hit:
+                    break
+
+        if hit:
+            found[raw_label] = hit
+        else:
+            missing.append(raw_label)
+
+    return {
+        "page": page,
+        "page_width_pt": info["page_width_pt"],
+        "page_height_pt": info["page_height_pt"],
+        "engine": info["engine"],
+        "found": found,
+        "missing": missing,
+    }
+
+
+def fill_scanned_form(
+    source: str | Path,
+    dest: str | Path,
+    data: Dict[str, str],
+    page: int = 1,
+    langs: str = OCR_LANGS_DEFAULT,
+    dpi: int = 200,
+    size: float = 10.0,
+    gap: float = 8.0,
+    overrides: Optional[Dict[str, Sequence[float]]] = None,
+    color: Sequence[float] = (0.0, 0.05, 0.55),
+) -> Dict[str, Any]:
+    """ISI PDF ASLI hasil scan: tulis nilai tepat di sebelah labelnya.
+
+    ``data``    : {"Nama": "BUDI", "NIK": "1234"} — kunci = label di dokumen
+    ``overrides``: {"Nama": [x, y]} untuk memaksa posisi tertentu
+
+    Teks yang terlalu panjang untuk sisa baris akan dikecilkan otomatis
+    supaya tidak keluar halaman.
+    """
+    _require_pypdf()
+    try:
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+    except Exception as exc:  # pragma: no cover
+        raise PdfEditError("reportlab tidak tersedia.") from exc
+
+    overrides = overrides or {}
+    labels = list(data.keys())
+    pos = find_label_positions(source, labels, page=page, langs=langs, dpi=dpi, gap=gap)
+
+    page_w = pos["page_width_pt"]
+    right_margin = 28.0
+    entries: List[Dict[str, Any]] = []
+    placed: List[str] = []
+    shrunk: List[str] = []
+    skipped: List[str] = []
+
+    for label in labels:
+        raw_val = data.get(label)
+        if raw_val is None or str(raw_val).strip() == "":
+            continue
+        val = str(raw_val).strip()
+
+        if label in overrides:
+            ox, oy = float(overrides[label][0]), float(overrides[label][1])
+            x, y = ox, oy
+        elif label in pos["found"]:
+            x, y = pos["found"][label]["x"], pos["found"][label]["y"]
+        else:
+            skipped.append(label)
+            continue
+
+        fs = float(size)
+        max_w = page_w - right_margin - x
+        if max_w <= 20:
+            # tidak ada ruang di kanan label -> turun satu baris
+            y -= fs + 4
+            x = 40.0
+            max_w = page_w - right_margin - x
+        w = stringWidth(val, "Helvetica", fs)
+        if w > max_w and max_w > 10:
+            fs = max(5.5, fs * (max_w / w))
+            shrunk.append(label)
+
+        entries.append({
+            "page": page, "text": val, "x": round(x, 2), "y": round(y, 2),
+            "size": round(fs, 2), "color": list(color),
+        })
+        placed.append(label)
+
+    if not entries:
+        raise PdfEditError(
+            "Tidak ada nilai yang bisa ditempatkan. Label yang dicari tidak ditemukan "
+            f"di halaman ini: {', '.join(labels)}. Pakai mode posisi manual."
+        )
+
+    res = overlay_text(source, dest, entries)
+    res.update({
+        "placed": placed,
+        "skipped_labels": skipped,
+        "missing_in_document": pos["missing"],
+        "shrunk_to_fit": shrunk,
+        "details": pos["found"],
+        "engine": pos["engine"],
+    })
+    return res
+
+
+def detect_fill_lines(
+    source: str | Path,
+    page: int = 1,
+    dpi: int = 200,
+    min_len_ratio: float = 0.12,
+    max_thickness: int = 8,
+) -> Dict[str, Any]:
+    """Deteksi garis isian (garis bawah horizontal) pada halaman scan.
+
+    Dipakai untuk tahu di mana MULAI menulis nilai — bukan menebak setelah
+    label. Garis horizontal panjang & tipis dianggap sebagai garis isian.
+    Semua koordinat dalam POIN PDF, asal kiri-bawah.
+    """
+    _require_pypdf()
+    import io as _io
+    from PIL import Image
+    import numpy as np
+
+    reader = PdfReader(str(source))
+    total = len(reader.pages)
+    if page < 1 or page > total:
+        raise PdfEditError(f"Halaman {page} tidak ada. PDF ini punya {total} halaman.")
+    box = reader.pages[page - 1].mediabox
+    pw, ph = float(box.width), float(box.height)
+
+    png = _render_pdf_page_png(source, page, dpi=dpi)
+    img = Image.open(_io.BytesIO(png)).convert("L")
+    arr = np.array(img)
+    h_px, w_px = arr.shape
+    sx, sy = pw / w_px, ph / h_px
+
+    dark = arr < 150
+    min_len = int(w_px * min_len_ratio)
+    lines: List[Dict[str, Any]] = []
+
+    row_i = 0
+    while row_i < h_px:
+        thick = 1
+        row = dark[row_i]
+        if row.sum() < min_len:
+            row_i += 1
+            continue
+        # telusuri deret piksel gelap berurutan
+        col = 0
+        while col < w_px:
+            if not row[col]:
+                col += 1
+                continue
+            start = col
+            while col < w_px and row[col]:
+                col += 1
+            seg_len = col - start
+            if seg_len < min_len:
+                continue
+            # cek ketebalan: baris di bawahnya harus terang (garis tipis, bukan blok)
+            thick = 1
+            r2 = row_i + 1
+            while r2 < h_px and thick < max_thickness and dark[r2][start:col].mean() > 0.8:
+                thick += 1
+                r2 += 1
+            if thick <= max_thickness:
+                lines.append({
+                    "x0_pt": round(start * sx, 2),
+                    "x1_pt": round(col * sx, 2),
+                    "y_pt": round(ph - (row_i + thick / 2.0) * sy, 2),
+                    "length_pt": round(seg_len * sx, 2),
+                    "thickness_px": thick,
+                })
+        row_i += max(1, thick if thick > 1 else 1)
+
+    # gabungkan garis yang berdekatan (y berbeda < 2 pt) -> ambil yang terpanjang
+    merged: List[Dict[str, Any]] = []
+    for ln in sorted(lines, key=lambda L: -L["length_pt"]):
+        dup = next((m for m in merged if abs(m["y_pt"] - ln["y_pt"]) < 2.0), None)
+        if dup:
+            continue
+        merged.append(ln)
+    merged.sort(key=lambda L: -L["y_pt"])
+
+    return {"page": page, "total_pages": total, "count": len(merged), "lines": merged}
+
+
+def fill_scanned_form_v2(
+    source: str | Path,
+    dest: str | Path,
+    data: Dict[str, str],
+    page: int = 1,
+    langs: str = OCR_LANGS_DEFAULT,
+    dpi: int = 200,
+    size: float = 10.0,
+    right_margin: float = 24.0,
+    overrides: Optional[Dict[str, Sequence[float]]] = None,
+    color: Sequence[float] = (0.0, 0.05, 0.55),
+    y_tolerance: float = 14.0,
+) -> Dict[str, Any]:
+    """ISI PDF SCAN dengan menaruh nilai TEPAT DI ATAS GARIS ISIAN.
+
+    Beda dengan fill_scanned_form: posisi x diambil dari AWAL GARIS isian
+    (bukan dari ujung label), dan baseline dinaikkan sedikit supaya tulisan
+    duduk di atas garis, tidak menabrak titik dua.
+    """
+    _require_pypdf()
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    overrides = overrides or {}
+    labels = list(data.keys())
+    pos = find_label_positions(source, labels, page=page, langs=langs, dpi=dpi)
+    lines_info = detect_fill_lines(source, page=page, dpi=dpi)
+    fill_lines = [L for L in lines_info["lines"] if L["length_pt"] >= 40]
+
+    page_w = pos["page_width_pt"]
+    entries: List[Dict[str, Any]] = []
+    placed: List[str] = []
+    shrunk: List[str] = []
+    skipped: List[str] = []
+    used_lines: List[float] = []
+
+    for label in labels:
+        raw_val = data.get(label)
+        if raw_val is None or str(raw_val).strip() == "":
+            continue
+        val = str(raw_val).strip()
+
+        if label in overrides:
+            x = float(overrides[label][0])
+            y = float(overrides[label][1])
+        elif label in pos["found"]:
+            hit = pos["found"][label]
+            # cari garis isian sejajar dengan label ini
+            cand = None
+            for L in fill_lines:
+                if abs(L["y_pt"] - hit["y"]) <= y_tolerance and L["x0_pt"] >= hit["x"] - 6:
+                    if cand is None or L["x0_pt"] < cand["x0_pt"]:
+                        cand = L
+            if cand:
+                x = cand["x0_pt"] + 4.0
+                y = cand["y_pt"] + 2.5
+                used_lines.append(cand["y_pt"])
+            else:
+                # tidak ada garis: taruh setelah titik dua kalau ada, kalau tidak setelah label
+                x = hit["x"]
+                y = hit["y"]
+        else:
+            skipped.append(label)
+            continue
+
+        fs = float(size)
+        max_w = page_w - right_margin - x
+        if max_w <= 20:
+            y -= fs + 3
+            x = 40.0
+            max_w = page_w - right_margin - x
+        w = stringWidth(val, "Helvetica", fs)
+        if w > max_w and max_w > 10:
+            fs = max(5.5, fs * (max_w / w))
+            shrunk.append(label)
+
+        entries.append({
+            "page": page, "text": val,
+            "x": round(x, 2), "y": round(y, 2),
+            "size": round(fs, 2), "color": list(color),
+        })
+        placed.append(label)
+
+    if not entries:
+        raise PdfEditError(
+            "Tidak ada nilai yang bisa ditempatkan. Label tidak ditemukan: "
+            + ", ".join(labels)
+        )
+
+    res = overlay_text(source, dest, entries)
+    res.update({
+        "placed": placed,
+        "skipped_labels": skipped,
+        "missing_in_document": pos["missing"],
+        "shrunk_to_fit": shrunk,
+        "fill_lines_detected": len(fill_lines),
+        "labels_on_line": len(used_lines),
+        "details": pos["found"],
+        "engine": pos["engine"],
+    })
+    return res

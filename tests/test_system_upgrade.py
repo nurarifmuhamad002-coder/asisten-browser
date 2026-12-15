@@ -1758,724 +1758,776 @@ async def run_all_11_validation_suites() -> Dict[str, Any]:
         # =====================================================================
         # 21. TAHAP 9: TOOL LOOP + BACA HALAMAN PENUH (#1 & #2)
         # =====================================================================
-        from agent.llm_providers import (
-            _extract_result_links,
-            _fetch_page_text,
-            _html_to_article_text,
-            _research_with_tools,
-            _search_with_links,
-        )
+        try:
+            from agent.llm_providers import (
+                _extract_result_links,
+                _fetch_page_text,
+                _html_to_article_text,
+                _research_with_tools,
+                _search_with_links,
+            )
 
-        # 21a. Ekstraksi teks artikel: buang nav/script/iklan, ambil isi utama
-        sample_html = """
-        <html><head><style>.x{color:red}</style><script>var a=1;</script></head>
-        <body>
-          <nav>Home | About | Contact | Login</nav>
-          <article>
-            <h1>Inflasi Indonesia Naik</h1>
-            <p>Badan Pusat Statistik mencatat inflasi tahunan sebesar 3,2 persen pada November 2026.</p>
-            <p>Kenaikan ini dipicu oleh harga pangan dan transportasi yang melonjak.</p>
-          </article>
-          <aside>Iklan: beli sekarang!</aside>
-          <footer>Copyright 2026</footer>
-        </body></html>
-        """
-        article = _html_to_article_text(sample_html)
-        assert "3,2 persen" in article, f"Isi artikel wajib terekstrak: {article[:200]!r}"
-        assert "Iklan: beli sekarang" not in article, "Aside/iklan wajib dibuang"
-        assert "var a=1" not in article, "Script wajib dibuang"
-        assert "Home | About" not in article, "Nav wajib dibuang"
+            # 21a. Ekstraksi teks artikel: buang nav/script/iklan, ambil isi utama
+            sample_html = """
+            <html><head><style>.x{color:red}</style><script>var a=1;</script></head>
+            <body>
+              <nav>Home | About | Contact | Login</nav>
+              <article>
+                <h1>Inflasi Indonesia Naik</h1>
+                <p>Badan Pusat Statistik mencatat inflasi tahunan sebesar 3,2 persen pada November 2026.</p>
+                <p>Kenaikan ini dipicu oleh harga pangan dan transportasi yang melonjak.</p>
+              </article>
+              <aside>Iklan: beli sekarang!</aside>
+              <footer>Copyright 2026</footer>
+            </body></html>
+            """
+            article = _html_to_article_text(sample_html)
+            assert "3,2 persen" in article, f"Isi artikel wajib terekstrak: {article[:200]!r}"
+            assert "Iklan: beli sekarang" not in article, "Aside/iklan wajib dibuang"
+            assert "var a=1" not in article, "Script wajib dibuang"
+            assert "Home | About" not in article, "Nav wajib dibuang"
 
-        # 21b. Ekstraksi URL hasil pencarian (termasuk URL DDG yang dibungkus uddg=)
-        ddg_html = (
-            '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fid.wikipedia.org%2Fwiki%2FInflasi&rut=x">Inflasi - Wikipedia</a>'
-            '<a class="result__a" href="https://www.bi.go.id/id/statistik">BI Rate - Bank Indonesia</a>'
-        )
-        links = _extract_result_links(ddg_html, limit=5)
-        urls = [u for _, u in links]
-        assert any("wikipedia.org/wiki/Inflasi" in u for u in urls), f"URL DDG terenkode wajib di-decode: {urls}"
-        assert any("bi.go.id" in u for u in urls), f"URL langsung wajib diambil: {urls}"
-        assert all(u.startswith("http") for u in urls), "Semua URL wajib absolute http(s)"
+            # 21b. Ekstraksi URL hasil pencarian (termasuk URL DDG yang dibungkus uddg=)
+            ddg_html = (
+                '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fid.wikipedia.org%2Fwiki%2FInflasi&rut=x">Inflasi - Wikipedia</a>'
+                '<a class="result__a" href="https://www.bi.go.id/id/statistik">BI Rate - Bank Indonesia</a>'
+            )
+            links = _extract_result_links(ddg_html, limit=5)
+            urls = [u for _, u in links]
+            assert any("wikipedia.org/wiki/Inflasi" in u for u in urls), f"URL DDG terenkode wajib di-decode: {urls}"
+            assert any("bi.go.id" in u for u in urls), f"URL langsung wajib diambil: {urls}"
+            assert all(u.startswith("http") for u in urls), "Semua URL wajib absolute http(s)"
 
-        # 21c. Baca halaman penuh NYATA dari internet (bukan snippet)
-        page_txt = await _fetch_page_text("https://id.wikipedia.org/wiki/Inflasi", max_chars=1500)
-        assert page_txt, "Baca halaman Wikipedia wajib berhasil"
-        assert len(page_txt) > 400, f"Isi halaman wajib substansial (bukan snippet): {len(page_txt)} char"
-        assert "inflasi" in page_txt.lower(), "Isi halaman wajib relevan"
+            # 21c. Baca halaman penuh NYATA dari internet (bukan snippet)
+            page_txt = await _fetch_page_text("https://id.wikipedia.org/wiki/Inflasi", max_chars=1500)
+            assert page_txt, "Baca halaman Wikipedia wajib berhasil"
+            assert len(page_txt) > 400, f"Isi halaman wajib substansial (bukan snippet): {len(page_txt)} char"
+            assert "inflasi" in page_txt.lower(), "Isi halaman wajib relevan"
 
-        # 21d. Host tidak terbaca (youtube/instagram) dilewati cepat, bukan menggantung
-        t_skip = time.monotonic()
-        assert await _fetch_page_text("https://www.youtube.com/watch?v=xxx") == ""
-        assert (time.monotonic() - t_skip) < 1.0, "Host tak terbaca wajib di-skip tanpa request"
+            # 21d. Host tidak terbaca (youtube/instagram) dilewati cepat, bukan menggantung
+            t_skip = time.monotonic()
+            assert await _fetch_page_text("https://www.youtube.com/watch?v=xxx") == ""
+            assert (time.monotonic() - t_skip) < 1.0, "Host tak terbaca wajib di-skip tanpa request"
 
-        # 21e. Cache halaman: baca kedua kali harus instan
-        t_c1 = time.monotonic()
-        _ = await _fetch_page_text("https://id.wikipedia.org/wiki/Inflasi", max_chars=1500)
-        assert (time.monotonic() - t_c1) < 0.3, "Pembacaan kedua wajib dari cache"
+            # 21e. Cache halaman: baca kedua kali harus instan
+            t_c1 = time.monotonic()
+            _ = await _fetch_page_text("https://id.wikipedia.org/wiki/Inflasi", max_chars=1500)
+            assert (time.monotonic() - t_c1) < 0.3, "Pembacaan kedua wajib dari cache"
 
-        # 21f. TOOL LOOP: AI bisa minta cari -> baca -> jawab (bukan 1 tembakan)
-        cfg_t = LLMConfig()
-        cfg_t.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-08")
-        brain_t = MultiLLMBrain(cfg_t)
-        decisions = [
-            json.dumps({"thought": "butuh data baru", "tool": "search", "query": "inflasi indonesia BPS"}),
-            json.dumps({"thought": "baca wikipedia", "tool": "read", "url": "https://id.wikipedia.org/wiki/Inflasi"}),
-            json.dumps({"thought": "cukup", "tool": "answer"}),
-        ]
-        n_dec = {"n": 0}
+            # 21f. TOOL LOOP: AI bisa minta cari -> baca -> jawab (bukan 1 tembakan)
+            cfg_t = LLMConfig()
+            cfg_t.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-08")
+            brain_t = MultiLLMBrain(cfg_t)
+            decisions = [
+                json.dumps({"thought": "butuh data baru", "tool": "search", "query": "inflasi indonesia BPS"}),
+                json.dumps({"thought": "baca wikipedia", "tool": "read", "url": "https://id.wikipedia.org/wiki/Inflasi"}),
+                json.dumps({"thought": "cukup", "tool": "answer"}),
+            ]
+            n_dec = {"n": 0}
 
-        async def _fake_post_t(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            i = min(n_dec["n"], len(decisions) - 1)
-            n_dec["n"] += 1
-            return ({"candidates": [{"content": {"parts": [{"text": decisions[i]}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_post_t(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                i = min(n_dec["n"], len(decisions) - 1)
+                n_dec["n"] += 1
+                return ({"candidates": [{"content": {"parts": [{"text": decisions[i]}]}, "finishReason": "STOP"}]}, None)
 
-        brain_t._post_gemini_single = _fake_post_t  # type: ignore
-        ctx_t, trail_t = await _research_with_tools("berapa inflasi indonesia sekarang?", brain_t, max_rounds=3)
-        assert n_dec["n"] >= 3, f"AI wajib ambil >=3 keputusan (cari/baca/jawab), dapat {n_dec['n']}"
-        assert any("cari:" in x for x in trail_t), f"Loop wajib melakukan pencarian tambahan: {trail_t}"
-        assert any("baca:" in x for x in trail_t), f"Loop wajib membaca halaman: {trail_t}"
-        assert "ISI HALAMAN PENUH" in ctx_t, "Konteks wajib memuat isi halaman penuh, bukan cuma judul"
-        assert "HASIL RISET BERTAHAP" in ctx_t, "Konteks wajib diberi label riset bertahap"
-        assert len(ctx_t) > 1000, f"Konteks akhir wajib kaya data: {len(ctx_t)} char"
+            brain_t._post_gemini_single = _fake_post_t  # type: ignore
+            ctx_t, trail_t = await _research_with_tools("berapa inflasi indonesia sekarang?", brain_t, max_rounds=3)
+            assert n_dec["n"] >= 3, f"AI wajib ambil >=3 keputusan (cari/baca/jawab), dapat {n_dec['n']}"
+            assert any("cari:" in x for x in trail_t), f"Loop wajib melakukan pencarian tambahan: {trail_t}"
+            assert any("baca:" in x for x in trail_t), f"Loop wajib membaca halaman: {trail_t}"
+            assert "ISI HALAMAN PENUH" in ctx_t, "Konteks wajib memuat isi halaman penuh, bukan cuma judul"
+            assert "HASIL RISET BERTAHAP" in ctx_t, "Konteks wajib diberi label riset bertahap"
+            assert len(ctx_t) > 1000, f"Konteks akhir wajib kaya data: {len(ctx_t)} char"
 
-        # 21g. Loop berhenti kalau AI minta 'answer' (tidak berputar selamanya)
-        n_dec["n"] = 0
-        decisions.clear()
-        decisions.append(json.dumps({"thought": "cukup", "tool": "answer"}))
+            # 21g. Loop berhenti kalau AI minta 'answer' (tidak berputar selamanya)
+            n_dec["n"] = 0
+            decisions.clear()
+            decisions.append(json.dumps({"thought": "cukup", "tool": "answer"}))
 
-        async def _fake_post_ans(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            n_dec["n"] += 1
-            return ({"candidates": [{"content": {"parts": [{"text": decisions[0]}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_post_ans(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                n_dec["n"] += 1
+                return ({"candidates": [{"content": {"parts": [{"text": decisions[0]}]}, "finishReason": "STOP"}]}, None)
 
-        brain_t._post_gemini_single = _fake_post_ans  # type: ignore
-        _ctx_a, trail_a = await _research_with_tools("apa itu inflasi", brain_t, max_rounds=3)
-        assert n_dec["n"] == 1, f"Setelah 'answer' loop wajib BERHENTI (1 keputusan), dapat {n_dec['n']}"
-        assert "putuskan jawab" in trail_a
+            brain_t._post_gemini_single = _fake_post_ans  # type: ignore
+            _ctx_a, trail_a = await _research_with_tools("apa itu inflasi", brain_t, max_rounds=3)
+            assert n_dec["n"] == 1, f"Setelah 'answer' loop wajib BERHENTI (1 keputusan), dapat {n_dec['n']}"
+            assert "putuskan jawab" in trail_a
 
-        # 21h. Jejak riset terpublikasi ke brain (untuk transparansi/log)
-        assert isinstance(brain_t.last_research_trail, list), "Brain wajib menyimpan jejak riset"
+            # 21h. Jejak riset terpublikasi ke brain (untuk transparansi/log)
+            assert isinstance(brain_t.last_research_trail, list), "Brain wajib menyimpan jejak riset"
 
-        # 21i. REGRESI (dijalankan TERAKHIR di suite ini agar tidak menimpa monkeypatch): baca halaman penuh WAJIB terjadi otomatis walau AI tidak minta.
-        # (bug lama: riset awal hanya simpan judul tanpa URL -> halaman tidak pernah dibaca)
-        cfg_auto = LLMConfig()
-        cfg_auto.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-09")
-        brain_auto = MultiLLMBrain(cfg_auto)
+            # 21i. REGRESI (dijalankan TERAKHIR di suite ini agar tidak menimpa monkeypatch): baca halaman penuh WAJIB terjadi otomatis walau AI tidak minta.
+            # (bug lama: riset awal hanya simpan judul tanpa URL -> halaman tidak pernah dibaca)
+            cfg_auto = LLMConfig()
+            cfg_auto.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-09")
+            brain_auto = MultiLLMBrain(cfg_auto)
 
-        async def _fake_post_idle(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            return ({"candidates": [{"content": {"parts": [{"text": "{\"tool\":\"answer\"}"}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_post_idle(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                return ({"candidates": [{"content": {"parts": [{"text": "{\"tool\":\"answer\"}"}]}, "finishReason": "STOP"}]}, None)
 
-        brain_auto._post_gemini_single = _fake_post_idle  # type: ignore
-        ctx_auto, trail_auto = await _research_with_tools("apa itu investasi", brain_auto, max_rounds=2)
-        assert "ISI HALAMAN PENUH" in ctx_auto, (
-            f"Walau AI langsung minta 'answer', sistem WAJIB baca 1 halaman penuh otomatis: trail={trail_auto}"
-        )
-        assert any("baca:" in x for x in trail_auto), f"Jejak wajib mencatat pembacaan halaman: {trail_auto}"
-        assert len(ctx_auto) > 2500, f"Konteks wajib substansial setelah baca halaman: {len(ctx_auto)} char"
+            brain_auto._post_gemini_single = _fake_post_idle  # type: ignore
+            ctx_auto, trail_auto = await _research_with_tools("apa itu investasi", brain_auto, max_rounds=2)
+            assert "ISI HALAMAN PENUH" in ctx_auto, (
+                f"Walau AI langsung minta 'answer', sistem WAJIB baca 1 halaman penuh otomatis: trail={trail_auto}"
+            )
+            assert any("baca:" in x for x in trail_auto), f"Jejak wajib mencatat pembacaan halaman: {trail_auto}"
+            assert len(ctx_auto) > 2500, f"Konteks wajib substansial setelah baca halaman: {len(ctx_auto)} char"
 
-        record(21, "Tahap 9: Tool Loop + Baca Halaman Penuh (#1 & #2)", True, "Ekstraksi artikel bersih (buang nav/iklan/script), decode URL DDG, baca halaman Wikipedia nyata >400 char & ter-cache, AI bisa loop cari->baca->jawab lalu berhenti saat 'answer'.")
+            record(21, "Tahap 9: Tool Loop + Baca Halaman Penuh (#1 & #2)", True, "Ekstraksi artikel bersih (buang nav/iklan/script), decode URL DDG, baca halaman Wikipedia nyata >400 char & ter-cache, AI bisa loop cari->baca->jawab lalu berhenti saat 'answer'.")
+        except AssertionError as exc:
+            record(21, "Tahap 9: Tool Loop + Baca Halaman Penuh (#1 & #2)", False, str(exc))
+        except Exception as exc:
+            record(21, "Tahap 9: Tool Loop + Baca Halaman Penuh (#1 & #2)", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 22. TAHAP 10: MODEL FRONTIER + ROUTING 3 TINGKAT + KALKULATOR PYTHON
         # =====================================================================
-        from agent.llm_providers import MultiLLMBrain as _MB
+        try:
+            from agent.llm_providers import MultiLLMBrain as _MB
 
-        # 22a. Router tier: ringan -> light, sedang -> medium, berat -> heavy
-        assert _MB._pick_tier("oy") == "light"
-        assert _MB._pick_tier("p") == "light"
-        assert _MB._pick_tier("halo bro apa kabar hari ini") == "medium"
-        assert _MB._pick_tier("jelasin dampak inflasi ke portofolio gua") == "heavy"
-        assert _MB._pick_tier("analisa risiko investasi kripto gua") == "heavy"
-        assert _MB._pick_tier("harga bitcoin", has_research=True) == "heavy", "Kalau ada riset, wajib naik ke heavy"
+            # 22a. Router tier: ringan -> light, sedang -> medium, berat -> heavy
+            assert _MB._pick_tier("oy") == "light"
+            assert _MB._pick_tier("p") == "light"
+            assert _MB._pick_tier("halo bro apa kabar hari ini") == "medium"
+            assert _MB._pick_tier("jelasin dampak inflasi ke portofolio gua") == "heavy"
+            assert _MB._pick_tier("analisa risiko investasi kripto gua") == "heavy"
+            assert _MB._pick_tier("harga bitcoin", has_research=True) == "heavy", "Kalau ada riset, wajib naik ke heavy"
 
-        # 22b. Kandidat model per tier: heavy WAJIB pakai model frontier (Pro) dulu
-        cfg_tier = LLMConfig()
-        cfg_tier.update("gemini", "", "dummy-unit-test-key-tier")
-        brain_tier = _MB(cfg_tier)
-        heavy_models = brain_tier._gemini_candidate_models(light_first=False, tier="heavy")
-        assert "gemini-2.5-pro" in heavy_models[:3], f"Tier heavy wajib memprioritaskan model frontier (Pro): {heavy_models[:3]}"
-        assert heavy_models[0].startswith("gemini-2.5-pro") or "pro" in heavy_models[0], (
-            f"Model pertama untuk tier heavy wajib Pro: {heavy_models[0]}"
-        )
-        light_models = brain_tier._gemini_candidate_models(light_first=True)
-        assert "flash-lite" in light_models[0], f"Tier light wajib pakai model hemat: {light_models[0]}"
-        medium_models = brain_tier._gemini_candidate_models(light_first=False, tier="medium")
-        assert "pro" not in medium_models[0], f"Tier medium TIDAK boleh langsung Pro (boros kuota): {medium_models[0]}"
+            # 22b. Kandidat model per tier: heavy WAJIB pakai model frontier (Pro) dulu
+            cfg_tier = LLMConfig()
+            cfg_tier.update("gemini", "", "dummy-unit-test-key-tier")
+            brain_tier = _MB(cfg_tier)
+            heavy_models = brain_tier._gemini_candidate_models(light_first=False, tier="heavy")
+            assert "gemini-2.5-pro" in heavy_models[:3], f"Tier heavy wajib memprioritaskan model frontier (Pro): {heavy_models[:3]}"
+            assert heavy_models[0].startswith("gemini-2.5-pro") or "pro" in heavy_models[0], (
+                f"Model pertama untuk tier heavy wajib Pro: {heavy_models[0]}"
+            )
+            light_models = brain_tier._gemini_candidate_models(light_first=True)
+            assert "flash-lite" in light_models[0], f"Tier light wajib pakai model hemat: {light_models[0]}"
+            medium_models = brain_tier._gemini_candidate_models(light_first=False, tier="medium")
+            assert "pro" not in medium_models[0], f"Tier medium TIDAK boleh langsung Pro (boros kuota): {medium_models[0]}"
 
-        # 22c. Deteksi kebutuhan kalkulasi
-        for q_calc in (
-            "hitung bunga majemuk 10 juta 5 tahun 8 persen",
-            "itungin cuan reksadana gua",
-            "simulasi cicilan rumah 500 juta tenor 15 tahun",
-            "berapa total 5 x 12",
-        ):
-            assert _MB._needs_calc(q_calc), f"{q_calc!r} wajib memicu kalkulator"
-        for q_nocalc in ("oy", "jelasin inflasi", "apa itu investasi", "siapa presiden indonesia"):
-            assert not _MB._needs_calc(q_nocalc), f"{q_nocalc!r} tidak perlu kalkulator"
+            # 22c. Deteksi kebutuhan kalkulasi
+            for q_calc in (
+                "hitung bunga majemuk 10 juta 5 tahun 8 persen",
+                "itungin cuan reksadana gua",
+                "simulasi cicilan rumah 500 juta tenor 15 tahun",
+                "berapa total 5 x 12",
+            ):
+                assert _MB._needs_calc(q_calc), f"{q_calc!r} wajib memicu kalkulator"
+            for q_nocalc in ("oy", "jelasin inflasi", "apa itu investasi", "siapa presiden indonesia"):
+                assert not _MB._needs_calc(q_nocalc), f"{q_nocalc!r} tidak perlu kalkulator"
 
-        # 22d. Kalkulator EKSEKUSI Python nyata & angkanya benar
-        cfg_calc = LLMConfig()
-        cfg_calc.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-calc")
-        brain_calc = _MB(cfg_calc)
-        CALC_CODE = (
-            "pokok = 10_000_000\n"
-            "akhir = pokok * (1 + 0.08) ** 5\n"
-            "print(f'Nilai akhir: {akhir:.2f}')\n"
-            "print(f'Cuan: {akhir - pokok:.2f}')\n"
-        )
+            # 22d. Kalkulator EKSEKUSI Python nyata & angkanya benar
+            cfg_calc = LLMConfig()
+            cfg_calc.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-calc")
+            brain_calc = _MB(cfg_calc)
+            CALC_CODE = (
+                "pokok = 10_000_000\n"
+                "akhir = pokok * (1 + 0.08) ** 5\n"
+                "print(f'Nilai akhir: {akhir:.2f}')\n"
+                "print(f'Cuan: {akhir - pokok:.2f}')\n"
+            )
 
-        async def _fake_calc(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            return ({"candidates": [{"content": {"parts": [{"text": CALC_CODE}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_calc(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                return ({"candidates": [{"content": {"parts": [{"text": CALC_CODE}]}, "finishReason": "STOP"}]}, None)
 
-        brain_calc._post_gemini_single = _fake_calc  # type: ignore
-        calc_out = await brain_calc._run_calc("hitung bunga majemuk 10 juta 5 tahun 8 persen")
-        assert "HASIL KALKULASI PYTHON" in calc_out, f"Hasil kalkulasi wajib berlabel jelas: {calc_out[:200]!r}"
-        assert "1469328" in calc_out.replace(",", "").replace(".", ""), (
-            f"Angka hasil hitung wajib benar (14.693.281), dapat: {calc_out!r}"
-        )
-        assert "ANGKA NYATA" in calc_out, "Label harus menegaskan ini angka nyata, bukan perkiraan"
+            brain_calc._post_gemini_single = _fake_calc  # type: ignore
+            calc_out = await brain_calc._run_calc("hitung bunga majemuk 10 juta 5 tahun 8 persen")
+            assert "HASIL KALKULASI PYTHON" in calc_out, f"Hasil kalkulasi wajib berlabel jelas: {calc_out[:200]!r}"
+            assert "1469328" in calc_out.replace(",", "").replace(".", ""), (
+                f"Angka hasil hitung wajib benar (14.693.281), dapat: {calc_out!r}"
+            )
+            assert "ANGKA NYATA" in calc_out, "Label harus menegaskan ini angka nyata, bukan perkiraan"
 
-        # 22e. PENGAMAN: kode berbahaya wajib DITOLAK (0 eksekusi)
-        async def _fake_evil(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            return ({"candidates": [{"content": {"parts": [{"text": "import os\nos.system('rm -rf /tmp/x')"}]}, "finishReason": "STOP"}]}, None)
+            # 22e. PENGAMAN: kode berbahaya wajib DITOLAK (0 eksekusi)
+            async def _fake_evil(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                return ({"candidates": [{"content": {"parts": [{"text": "import os\nos.system('rm -rf /tmp/x')"}]}, "finishReason": "STOP"}]}, None)
 
-        brain_calc._post_gemini_single = _fake_evil  # type: ignore
-        assert await brain_calc._run_calc("hitung apapun") == "", "Kode berbahaya wajib ditolak total (return kosong)"
+            brain_calc._post_gemini_single = _fake_evil  # type: ignore
+            assert await brain_calc._run_calc("hitung apapun") == "", "Kode berbahaya wajib ditolak total (return kosong)"
 
-        async def _fake_net(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            return ({"candidates": [{"content": {"parts": [{"text": "import urllib.request\nprint('x')"}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_net(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                return ({"candidates": [{"content": {"parts": [{"text": "import urllib.request\nprint('x')"}]}, "finishReason": "STOP"}]}, None)
 
-        brain_calc._post_gemini_single = _fake_net  # type: ignore
-        assert await brain_calc._run_calc("hitung apapun") == "", "Akses jaringan wajib ditolak"
+            brain_calc._post_gemini_single = _fake_net  # type: ignore
+            assert await brain_calc._run_calc("hitung apapun") == "", "Akses jaringan wajib ditolak"
 
-        # 22f. /model terdaftar & bisa mengganti model
-        assert "/model" in src_tb or '/model' in src_tb, "Perintah /model wajib terdaftar"
-        src_tb22 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
-        assert '{"command": "model"' in src_tb22, "/model wajib muncul di daftar perintah bot"
-        assert "gemini-2.5-pro" in src_tb22, "Pilihan model Pro wajib tersedia di /model"
+            # 22f. /model terdaftar & bisa mengganti model
+            assert "/model" in src_tb or '/model' in src_tb, "Perintah /model wajib terdaftar"
+            src_tb22 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+            assert '{"command": "model"' in src_tb22, "/model wajib muncul di daftar perintah bot"
+            assert "gemini-2.5-pro" in src_tb22, "Pilihan model Pro wajib tersedia di /model"
 
-        # 22g. Kalkulator benar-benar disuntik ke prompt jawaban
-        cfg_inj = LLMConfig()
-        cfg_inj.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-inj")
-        brain_inj = _MB(cfg_inj)
-        captured_inj: Dict[str, Any] = {}
+            # 22g. Kalkulator benar-benar disuntik ke prompt jawaban
+            cfg_inj = LLMConfig()
+            cfg_inj.update("gemini", "gemini-2.5-flash", "dummy-unit-test-key-inj")
+            brain_inj = _MB(cfg_inj)
+            captured_inj: Dict[str, Any] = {}
 
-        async def _fake_inj(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
-            gen = payload.get("generationConfig") or {}
-            # panggilan penulis kode (maxOutputTokens 800) vs panggilan jawaban
-            if gen.get("maxOutputTokens") == 800:
-                return ({"candidates": [{"content": {"parts": [{"text": "print('TOTAL=12345')"}]}, "finishReason": "STOP"}]}, None)
-            captured_inj["payload"] = payload
-            return ({"candidates": [{"content": {"parts": [{"text": "Hasilnya Rp 12.345 bro."}]}, "finishReason": "STOP"}]}, None)
+            async def _fake_inj(m_name: str, payload: Dict[str, Any], timeout: float = 0.0) -> Tuple[Optional[Dict[str, Any]], None]:
+                gen = payload.get("generationConfig") or {}
+                # panggilan penulis kode (maxOutputTokens 800) vs panggilan jawaban
+                if gen.get("maxOutputTokens") == 800:
+                    return ({"candidates": [{"content": {"parts": [{"text": "print('TOTAL=12345')"}]}, "finishReason": "STOP"}]}, None)
+                captured_inj["payload"] = payload
+                return ({"candidates": [{"content": {"parts": [{"text": "Hasilnya Rp 12.345 bro."}]}, "finishReason": "STOP"}]}, None)
 
-        brain_inj._post_gemini_single = _fake_inj  # type: ignore
-        await brain_inj.quick_chat("hitung total 5 x 12 juta")
-        inj_prompt = captured_inj["payload"]["contents"][0]["parts"][0]["text"]
-        assert "HASIL KALKULASI PYTHON" in inj_prompt, "Hasil kalkulasi WAJIB masuk ke prompt jawaban akhir"
-        assert "TOTAL=12345" in inj_prompt, "Angka hasil hitung wajib ikut terkirim ke AI"
+            brain_inj._post_gemini_single = _fake_inj  # type: ignore
+            await brain_inj.quick_chat("hitung total 5 x 12 juta")
+            inj_prompt = captured_inj["payload"]["contents"][0]["parts"][0]["text"]
+            assert "HASIL KALKULASI PYTHON" in inj_prompt, "Hasil kalkulasi WAJIB masuk ke prompt jawaban akhir"
+            assert "TOTAL=12345" in inj_prompt, "Angka hasil hitung wajib ikut terkirim ke AI"
 
-        record(22, "Tahap 10: Model Frontier + Routing 3 Tingkat + Kalkulator Python", True, "Routing light/medium/heavy (heavy wajib Pro), /model bisa ganti model, kalkulator eksekusi Python nyata (14.693.281 benar) & tolak 100% kode berbahaya/jaringan.")
+            record(22, "Tahap 10: Model Frontier + Routing 3 Tingkat + Kalkulator Python", True, "Routing light/medium/heavy (heavy wajib Pro), /model bisa ganti model, kalkulator eksekusi Python nyata (14.693.281 benar) & tolak 100% kode berbahaya/jaringan.")
+        except AssertionError as exc:
+            record(22, "Tahap 10: Model Frontier + Routing 3 Tingkat + Kalkulator Python", False, str(exc))
+        except Exception as exc:
+            record(22, "Tahap 10: Model Frontier + Routing 3 Tingkat + Kalkulator Python", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 23. TAHAP 11: RESOLVER DOMAIN ANTI-TEBAK + DETEKSI BLOKIR IP DATACENTER
         # =====================================================================
-        from agent.llm_providers import _host_is_reachable, _find_official_url, _DOMAIN_SYNONYMS
+        try:
+            from agent.llm_providers import _host_is_reachable, _find_official_url, _DOMAIN_SYNONYMS
 
-        # 23a. Validator DNS: domain mati HARUS terdeteksi mati
-        assert await _host_is_reachable("https://allindonesia.id") is False, (
-            "allindonesia.id (domain karangan yang bikin 403/DNS gagal) wajib terdeteksi TIDAK ADA"
-        )
-        assert await _host_is_reachable("https://allindonesia.imigrasi.go.id") is True, (
-            "allindonesia.imigrasi.go.id (domain BENAR) wajib terdeteksi ada"
-        )
-        # Domain yang ada tapi memblokir bot (403) TETAP dianggap HIDUP
-        assert await _host_is_reachable("https://imigrasi.go.id") is True, (
-            "Situs yang balas 403 tetap berarti host-nya HIDUP, bukan mati"
-        )
-        # Domain ngawur total
-        assert await _host_is_reachable("https://domain-yang-pasti-tidak-ada-xyz123.id") is False
+            # 23a. Validator DNS: domain mati HARUS terdeteksi mati
+            assert await _host_is_reachable("https://allindonesia.id") is False, (
+                "allindonesia.id (domain karangan yang bikin 403/DNS gagal) wajib terdeteksi TIDAK ADA"
+            )
+            assert await _host_is_reachable("https://allindonesia.imigrasi.go.id") is True, (
+                "allindonesia.imigrasi.go.id (domain BENAR) wajib terdeteksi ada"
+            )
+            # Domain yang ada tapi memblokir bot (403) TETAP dianggap HIDUP
+            assert await _host_is_reachable("https://imigrasi.go.id") is True, (
+                "Situs yang balas 403 tetap berarti host-nya HIDUP, bukan mati"
+            )
+            # Domain ngawur total
+            assert await _host_is_reachable("https://domain-yang-pasti-tidak-ada-xyz123.id") is False
 
-        # 23b. Resolver TIDAK boleh lagi mengembalikan domain tebakan yang mati
-        cfg_res = LLMConfig()
-        cfg_res.update("gemini", "gemini-2.5-flash", "")  # tanpa API key: uji jalur non-AI
-        brain_res = MultiLLMBrain(cfg_res)
-        r1 = await brain_res.resolve_website_url("all Indonesia")
-        assert "allindonesia.imigrasi.go.id" in r1, f"'all Indonesia' wajib ke domain resmi yang BENAR: {r1}"
-        assert "allindonesia.id/" not in r1.replace("allindonesia.imigrasi.go.id", ""), (
-            f"Tidak boleh lagi menghasilkan domain karangan allindonesia.id: {r1}"
-        )
-        r2 = await brain_res.resolve_website_url("allindonesia.id")  # user salah tulis -> harus dikoreksi
-        assert "allindonesia.imigrasi.go.id" in r2, f"Domain salah dari user wajib dikoreksi ke yang benar: {r2}"
-        r3 = await brain_res.resolve_website_url("imigrasi")
-        assert "imigrasi.go.id" in r3, f"'imigrasi' wajib resolve: {r3}"
+            # 23b. Resolver TIDAK boleh lagi mengembalikan domain tebakan yang mati
+            cfg_res = LLMConfig()
+            cfg_res.update("gemini", "gemini-2.5-flash", "")  # tanpa API key: uji jalur non-AI
+            brain_res = MultiLLMBrain(cfg_res)
+            r1 = await brain_res.resolve_website_url("all Indonesia")
+            assert "allindonesia.imigrasi.go.id" in r1, f"'all Indonesia' wajib ke domain resmi yang BENAR: {r1}"
+            assert "allindonesia.id/" not in r1.replace("allindonesia.imigrasi.go.id", ""), (
+                f"Tidak boleh lagi menghasilkan domain karangan allindonesia.id: {r1}"
+            )
+            r2 = await brain_res.resolve_website_url("allindonesia.id")  # user salah tulis -> harus dikoreksi
+            assert "allindonesia.imigrasi.go.id" in r2, f"Domain salah dari user wajib dikoreksi ke yang benar: {r2}"
+            r3 = await brain_res.resolve_website_url("imigrasi")
+            assert "imigrasi.go.id" in r3, f"'imigrasi' wajib resolve: {r3}"
 
-        # 23c. Fallback TIDAK boleh lagi pakai Yahoo Search (sudah mati HTTP 500)
-        src_lp23 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
-        resolve_block = src_lp23.split("async def resolve_website_url")[1].split("async def decide_next_step")[0]
-        assert "search.yahoo.com" not in resolve_block, (
-            "Fallback Yahoo Search (HTTP 500 mati) TIDAK boleh dipakai lagi di resolver"
-        )
-        assert "_find_official_url" in resolve_block, "Resolver wajib pakai pencari URL yang hidup"
+            # 23c. Fallback TIDAK boleh lagi pakai Yahoo Search (sudah mati HTTP 500)
+            src_lp23 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
+            resolve_block = src_lp23.split("async def resolve_website_url")[1].split("async def decide_next_step")[0]
+            assert "search.yahoo.com" not in resolve_block, (
+                "Fallback Yahoo Search (HTTP 500 mati) TIDAK boleh dipakai lagi di resolver"
+            )
+            assert "_find_official_url" in resolve_block, "Resolver wajib pakai pencari URL yang hidup"
 
-        # 23d. Sinonim domain: kata kunci umum wajib terpetakan ke domain benar
-        assert _DOMAIN_SYNONYMS.get("all indonesia") == "allindonesia.imigrasi.go.id"
-        assert _DOMAIN_SYNONYMS.get("imigrasi") == "imigrasi.go.id"
-        found_all = await _find_official_url("all Indonesia imigrasi")
-        assert "imigrasi.go.id" in found_all, f"Pencari URL resmi wajib menemukan domain imigrasi: {found_all}"
+            # 23d. Sinonim domain: kata kunci umum wajib terpetakan ke domain benar
+            assert _DOMAIN_SYNONYMS.get("all indonesia") == "allindonesia.imigrasi.go.id"
+            assert _DOMAIN_SYNONYMS.get("imigrasi") == "imigrasi.go.id"
+            found_all = await _find_official_url("all Indonesia imigrasi")
+            assert "imigrasi.go.id" in found_all, f"Pencari URL resmi wajib menemukan domain imigrasi: {found_all}"
 
-        # 23e. Browser: deteksi blokir CloudFront jadi pesan JUJUR, bukan 'DNS tidak ketemu'
-        src_be23 = (ROOT / "agent" / "browser_engine.py").read_text(encoding="utf-8")
-        assert "[BLOCKED_BY_SITE]" in src_be23, "Browser wajib punya status khusus blokir CDN"
-        assert "request blocked" in src_be23.lower(), "Deteksi isi halaman 'Request blocked' CloudFront wajib ada"
-        assert "Situsnya hidup, tapi memblokir datacenter" in src_be23, (
-            "Pesan wajib jujur: situs hidup tapi memblokir datacenter (bukan 'DNS tidak ketemu')"
-        )
+            # 23e. Browser: deteksi blokir CloudFront jadi pesan JUJUR, bukan 'DNS tidak ketemu'
+            src_be23 = (ROOT / "agent" / "browser_engine.py").read_text(encoding="utf-8")
+            assert "[BLOCKED_BY_SITE]" in src_be23, "Browser wajib punya status khusus blokir CDN"
+            assert "request blocked" in src_be23.lower(), "Deteksi isi halaman 'Request blocked' CloudFront wajib ada"
+            assert "Situsnya hidup, tapi memblokir datacenter" in src_be23, (
+                "Pesan wajib jujur: situs hidup tapi memblokir datacenter (bukan 'DNS tidak ketemu')"
+            )
 
-        # 23f. Bot membedakan pesan 'situs mati' vs 'situs blokir'
-        src_tb23 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
-        assert "[BLOCKED_BY_SITE]" in src_tb23, "Bridge wajib menangani status blokir"
-        assert "SITUSNYA HIDUP, TAPI BLOKIR IP SERVER" in src_tb23, (
-            "Pesan ke user wajib membedakan blokir dari kegagalan DNS"
-        )
+            # 23f. Bot membedakan pesan 'situs mati' vs 'situs blokir'
+            src_tb23 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+            assert "[BLOCKED_BY_SITE]" in src_tb23, "Bridge wajib menangani status blokir"
+            assert "SITUSNYA HIDUP, TAPI BLOKIR IP SERVER" in src_tb23, (
+                "Pesan ke user wajib membedakan blokir dari kegagalan DNS"
+            )
 
-        # 23g. Deteksi proxy mati (IP masih datacenter padahal proxy dipasang)
-        assert "PROXY TIDAK AKTIF" in src_be23, "Wajib ada peringatan kalau proxy dipasang tapi IP masih datacenter"
-        assert "hosting" in src_be23, "Cek flag 'hosting' ip-api wajib dipakai untuk mendeteksi IP datacenter"
+            # 23g. Deteksi proxy mati (IP masih datacenter padahal proxy dipasang)
+            assert "PROXY TIDAK AKTIF" in src_be23, "Wajib ada peringatan kalau proxy dipasang tapi IP masih datacenter"
+            assert "hosting" in src_be23, "Cek flag 'hosting' ip-api wajib dipakai untuk mendeteksi IP datacenter"
 
-        record(23, "Tahap 11: Resolver Domain Anti-Tebak + Deteksi Blokir IP Datacenter", True, "Domain karangan (allindonesia.id) terdeteksi mati & dikoreksi ke domain resmi, Yahoo mati diganti pencari hidup, blokir CloudFront dilaporkan jujur sebagai 'situs hidup tapi blokir IP', & proxy mati terdeteksi.")
+            record(23, "Tahap 11: Resolver Domain Anti-Tebak + Deteksi Blokir IP Datacenter", True, "Domain karangan (allindonesia.id) terdeteksi mati & dikoreksi ke domain resmi, Yahoo mati diganti pencari hidup, blokir CloudFront dilaporkan jujur sebagai 'situs hidup tapi blokir IP', & proxy mati terdeteksi.")
+        except AssertionError as exc:
+            record(23, "Tahap 11: Resolver Domain Anti-Tebak + Deteksi Blokir IP Datacenter", False, str(exc))
+        except Exception as exc:
+            record(23, "Tahap 11: Resolver Domain Anti-Tebak + Deteksi Blokir IP Datacenter", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 24. TAHAP 12: BUG FOTO+CAPTION BISU (REGRESI FATAL YANG DIBUAT SENDIRI)
         # =====================================================================
-        src_tb24 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+        try:
+            src_tb24 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
 
-        # 24a. Jalur darurat WAJIB menangani media (field 'caption', bukan 'text')
-        emergency_block = src_tb24.split("async def _handle_emergency_message")[1].split("async def ")[0]
-        assert "photo" in emergency_block and "document" in emergency_block, (
-            "Jalur darurat wajib menangani foto/document/voice — bukan cuma teks"
-        )
-        assert "_handle_media_upload" in emergency_block, "Jalur darurat wajib memproses media lewat _handle_media_upload"
-        assert 'msg.get("caption")' in emergency_block, "Jalur darurat wajib membaca field 'caption' (caption foto)"
-        assert "nggak kebaca sistem" in emergency_block, (
-            "Kalau isi pesan tidak terbaca, user WAJIB diberi tahu — tidak boleh diam"
-        )
+            # 24a. Jalur darurat WAJIB menangani media (field 'caption', bukan 'text')
+            emergency_block = src_tb24.split("async def _handle_emergency_message")[1].split("async def ")[0]
+            assert "photo" in emergency_block and "document" in emergency_block, (
+                "Jalur darurat wajib menangani foto/document/voice — bukan cuma teks"
+            )
+            assert "_handle_media_upload" in emergency_block, "Jalur darurat wajib memproses media lewat _handle_media_upload"
+            assert 'msg.get("caption")' in emergency_block, "Jalur darurat wajib membaca field 'caption' (caption foto)"
+            assert "nggak kebaca sistem" in emergency_block, (
+                "Kalau isi pesan tidak terbaca, user WAJIB diberi tahu — tidak boleh diam"
+            )
 
-        # 24b. _handle_locked_message tidak boleh return diam-diam saat teks kosong
-        locked_block = src_tb24.split("async def _handle_locked_message")[1].split("async def ")[0]
-        early = locked_block.split('if not text:')[1].split("return")[0]
-        assert 'msg.get("caption")' in locked_block, "_handle_locked_message wajib fallback ke caption"
-        assert "nggak ada teks/foto" in early, (
-            "Teks kosong tidak boleh return diam-diam: wajib kirim pemberitahuan ke user"
-        )
+            # 24b. _handle_locked_message tidak boleh return diam-diam saat teks kosong
+            locked_block = src_tb24.split("async def _handle_locked_message")[1].split("async def ")[0]
+            early = locked_block.split('if not text:')[1].split("return")[0]
+            assert 'msg.get("caption")' in locked_block, "_handle_locked_message wajib fallback ke caption"
+            assert "nggak ada teks/foto" in early, (
+                "Teks kosong tidak boleh return diam-diam: wajib kirim pemberitahuan ke user"
+            )
 
-        # 24c. Watchdog anti-bisu terpasang
-        assert "_silence_watchdog" in src_tb24, "Watchdog anti-bisu wajib ada"
-        assert "belum ada balasan dari sistem selama 20 detik" in src_tb24, (
-            "Watchdog wajib melapor jujur ke user kalau 20 detik tidak ada balasan"
-        )
-        assert "self._answered_chat" in src_tb24, "Bookkeeping 'sudah dibalas' wajib ada"
+            # 24c. Watchdog anti-bisu terpasang (2 TAHAP: 8 detik lembut + 45 detik jujur)
+            assert "_silence_watchdog" in src_tb24, "Watchdog anti-bisu wajib ada"
+            assert "belum ada balasan dari sistem selama 45 detik" in src_tb24, (
+                "Watchdog wajib melapor jujur ke user kalau 45 detik tidak ada balasan"
+            )
+            assert "self._answered_chat" in src_tb24, "Bookkeeping 'sudah dibalas' wajib ada"
+            # Tahap-1: pesan lembut di 8 detik TANPA dihitung sebagai jawaban,
+            # supaya tahap-2 (45 detik) tetap jalan kalau memang belum ada jawaban beneran.
+            assert "sleep(8.0)" in src_tb24 or "WATCHDOG_SOFT_S" in src_tb24, (
+                "Watchdog tahap-1 wajib kasih sinyal lembut di 8 detik"
+            )
+            assert "mark_answered=False" in src_tb24, (
+                "Pesan 'masih mikir' tidak boleh ditandai sebagai jawaban (mark_answered=False)"
+            )
+            # Tahap-2 saat mesin RUNNING harus lapor STATUS NYATA, bukan klaim "gangguan internal"
+            assert "Masih jalan bro" in src_tb24, (
+                "Saat mesin masih RUNNING, watchdog wajib lapor status jujur, bukan nuduh gangguan"
+            )
 
-        # 24d. REPRODUKSI NYATA: foto + caption saat lock macet -> WAJIB dibalas (dulu 0 balasan)
-        class _OrchPhoto:
-            state = "IDLE"
-            live_status = "-"
-            chat_messages: List[Dict[str, Any]] = []
-            history: List[Any] = []
-            current_plan: List[Any] = []
-            user_memories: List[str] = []
-            persistent_notes: Dict[str, str] = {}
+            # 24d. REPRODUKSI NYATA: foto + caption saat lock macet -> WAJIB dibalas (dulu 0 balasan)
+            class _OrchPhoto:
+                state = "IDLE"
+                live_status = "-"
+                chat_messages: List[Dict[str, Any]] = []
+                history: List[Any] = []
+                current_plan: List[Any] = []
+                user_memories: List[str] = []
+                persistent_notes: Dict[str, str] = {}
 
-            class _TS:
-                def get_resumable_context(self, *a: Any, **k: Any) -> Optional[Dict[str, Any]]:
+                class _TS:
+                    def get_resumable_context(self, *a: Any, **k: Any) -> Optional[Dict[str, Any]]:
+                        return None
+
+                task_store = _TS()
+
+                class _B:
+                    page = None
+                    last_chat_ok = True
+
+                    async def classify_intent(self, *a: Any, **k: Any) -> str:
+                        return "chat"
+
+                    async def analyze_media(self, user_prompt: str, filename: str, raw_bytes: bytes, mime_type: str, extracted_text: str = "") -> str:
+                        return f"[analisis foto] caption={user_prompt!r}"
+
+                brain = _B()
+
+                class _Br:
+                    page = None
+
+                    def _display_url(self, u: str) -> str:
+                        return u
+
+                browser = _Br()
+
+                class _FM:
+                    def save_bytes(self, n: str, b: bytes) -> Dict[str, Any]:
+                        return {"name": n}
+
+                file_manager = _FM()
+
+                async def _push_chat(self, role: str, text: str, meta: Any = None) -> None:
+                    self.chat_messages.append({"role": role, "text": text})
+
+                def format_user_memory_block(self) -> str:
+                    return ""
+
+                async def stop_goal(self, silent: bool = False) -> None:
                     return None
 
-            task_store = _TS()
+            photo_tg = TelegramBotBridge(state_dir=str(tmp_dir / "photo_state"))
+            photo_tg.token = "123456789:AADummySyntheticToken00000000101"
+            photo_tg.CHAT_LOCK_TIMEOUT_S = 0.6  # type: ignore
+            photo_tg.orchestrator = _OrchPhoto()  # type: ignore
+            photo_sent: List[str] = []
 
-            class _B:
-                page = None
-                last_chat_ok = True
+            async def _rec_photo(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
+                photo_sent.append(text)
+                return len(photo_sent)
 
-                async def classify_intent(self, *a: Any, **k: Any) -> str:
-                    return "chat"
+            async def _edit_photo(cid: int, mid: int, text: str, reply_markup: Any = None) -> None:
+                photo_sent.append(text)
 
-                async def analyze_media(self, user_prompt: str, filename: str, raw_bytes: bytes, mime_type: str, extracted_text: str = "") -> str:
-                    return f"[analisis foto] caption={user_prompt!r}"
+            async def _dl_photo(fid: str) -> bytes:
+                return b"\xff\xd8\xff\xe0fakejpeg"
 
-            brain = _B()
+            photo_tg.send_text = _rec_photo  # type: ignore
+            photo_tg._edit_text = _edit_photo  # type: ignore
+            photo_tg._download_telegram_file = _dl_photo  # type: ignore
 
-            class _Br:
-                page = None
+            # Kunci chat ditahan (simulasi task lama macet) + user kirim FOTO bercaption
+            stuck2 = photo_tg._get_chat_lock(777001)
+            await stuck2.acquire()
+            await photo_tg._handle_update(
+                {
+                    "update_id": 24001,
+                    "message": {
+                        "message_id": 501,
+                        "chat": {"id": 777001},
+                        "from": {"id": 777001},
+                        "photo": [{"file_id": "AAA", "width": 800}],
+                        "caption": "perjalanan gua",
+                    },
+                }
+            )
+            assert len(photo_sent) >= 1, (
+                "FOTO + CAPTION saat lock macet WAJIB menghasilkan balasan. "
+                "Bug lama: msg.get('text') kosong -> return diam-diam -> 0 balasan."
+            )
+            assert any("analisis foto" in x or "perjalanan gua" in x for x in photo_sent), (
+                f"Caption foto wajib ikut dianalisis & dibalas: {photo_sent}"
+            )
+            stuck2.release()
 
-                def _display_url(self, u: str) -> str:
-                    return u
+            # 24e. Foto normal (tanpa lock macet) juga wajib dibalas
+            photo_sent.clear()
+            await photo_tg._handle_update(
+                {
+                    "update_id": 24002,
+                    "message": {
+                        "message_id": 502,
+                        "chat": {"id": 777001},
+                        "from": {"id": 777001},
+                        "photo": [{"file_id": "BBB", "width": 800}],
+                        "caption": "perjalanan gua",
+                    },
+                }
+            )
+            assert photo_sent, "Foto biasa wajib dibalas analisisnya"
+            assert any("analisis foto" in x for x in photo_sent), f"Hasil analisis wajib dikirim: {photo_sent}"
 
-            browser = _Br()
+            # 24f. Pesan aneh tanpa teks & bukan media -> wajib dapat pemberitahuan, bukan diam
+            weird_sent: List[str] = []
 
-            class _FM:
-                def save_bytes(self, n: str, b: bytes) -> Dict[str, Any]:
-                    return {"name": n}
+            async def _rec_weird(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
+                weird_sent.append(text)
+                return 1
 
-            file_manager = _FM()
+            photo_tg.send_text = _rec_weird  # type: ignore
+            await photo_tg._handle_locked_message(
+                777002, 777002, {}, {"message_id": 503, "chat": {"id": 777002}, "from": {"id": 777002}}
+            )
+            assert weird_sent, "Pesan tanpa teks & bukan media wajib dapat pemberitahuan (jangan diam)"
 
-            async def _push_chat(self, role: str, text: str, meta: Any = None) -> None:
-                self.chat_messages.append({"role": role, "text": text})
-
-            def format_user_memory_block(self) -> str:
-                return ""
-
-            async def stop_goal(self, silent: bool = False) -> None:
-                return None
-
-        photo_tg = TelegramBotBridge(state_dir=str(tmp_dir / "photo_state"))
-        photo_tg.token = "123456789:AADummySyntheticToken00000000101"
-        photo_tg.CHAT_LOCK_TIMEOUT_S = 0.6  # type: ignore
-        photo_tg.orchestrator = _OrchPhoto()  # type: ignore
-        photo_sent: List[str] = []
-
-        async def _rec_photo(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
-            photo_sent.append(text)
-            return len(photo_sent)
-
-        async def _edit_photo(cid: int, mid: int, text: str, reply_markup: Any = None) -> None:
-            photo_sent.append(text)
-
-        async def _dl_photo(fid: str) -> bytes:
-            return b"\xff\xd8\xff\xe0fakejpeg"
-
-        photo_tg.send_text = _rec_photo  # type: ignore
-        photo_tg._edit_text = _edit_photo  # type: ignore
-        photo_tg._download_telegram_file = _dl_photo  # type: ignore
-
-        # Kunci chat ditahan (simulasi task lama macet) + user kirim FOTO bercaption
-        stuck2 = photo_tg._get_chat_lock(777001)
-        await stuck2.acquire()
-        await photo_tg._handle_update(
-            {
-                "update_id": 24001,
-                "message": {
-                    "message_id": 501,
-                    "chat": {"id": 777001},
-                    "from": {"id": 777001},
-                    "photo": [{"file_id": "AAA", "width": 800}],
-                    "caption": "perjalanan gua",
-                },
-            }
-        )
-        assert len(photo_sent) >= 1, (
-            "FOTO + CAPTION saat lock macet WAJIB menghasilkan balasan. "
-            "Bug lama: msg.get('text') kosong -> return diam-diam -> 0 balasan."
-        )
-        assert any("analisis foto" in x or "perjalanan gua" in x for x in photo_sent), (
-            f"Caption foto wajib ikut dianalisis & dibalas: {photo_sent}"
-        )
-        stuck2.release()
-
-        # 24e. Foto normal (tanpa lock macet) juga wajib dibalas
-        photo_sent.clear()
-        await photo_tg._handle_update(
-            {
-                "update_id": 24002,
-                "message": {
-                    "message_id": 502,
-                    "chat": {"id": 777001},
-                    "from": {"id": 777001},
-                    "photo": [{"file_id": "BBB", "width": 800}],
-                    "caption": "perjalanan gua",
-                },
-            }
-        )
-        assert photo_sent, "Foto biasa wajib dibalas analisisnya"
-        assert any("analisis foto" in x for x in photo_sent), f"Hasil analisis wajib dikirim: {photo_sent}"
-
-        # 24f. Pesan aneh tanpa teks & bukan media -> wajib dapat pemberitahuan, bukan diam
-        weird_sent: List[str] = []
-
-        async def _rec_weird(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
-            weird_sent.append(text)
-            return 1
-
-        photo_tg.send_text = _rec_weird  # type: ignore
-        await photo_tg._handle_locked_message(
-            777002, 777002, {}, {"message_id": 503, "chat": {"id": 777002}, "from": {"id": 777002}}
-        )
-        assert weird_sent, "Pesan tanpa teks & bukan media wajib dapat pemberitahuan (jangan diam)"
-
-        record(24, "Tahap 12: Fix Bug FOTO+CAPTION BISU (regresi jalur darurat)", True, "Jalur darurat kini memproses foto/document/voice lewat caption, teks kosong tidak lagi return diam-diam, & watchdog 20 detik melapor jujur kalau ada pesan tak terjawab.")
+            record(24, "Tahap 12: Fix Bug FOTO+CAPTION BISU (regresi jalur darurat)", True, "Jalur darurat kini memproses foto/document/voice lewat caption, teks kosong tidak lagi return diam-diam, & watchdog 2 tahap: sinyal lembut 8 detik + laporan jujur 45 detik (status nyata saat RUNNING).")
+        except AssertionError as exc:
+            record(24, "Tahap 12: Fix Bug FOTO+CAPTION BISU (regresi jalur darurat)", False, str(exc))
+        except Exception as exc:
+            record(24, "Tahap 12: Fix Bug FOTO+CAPTION BISU (regresi jalur darurat)", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 25. TAHAP 13: FILE + CAPTION -> EKSEKUSI WEB OTOMATIS (niat bahasa natural)
         # =====================================================================
-        src_tb25 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+        try:
+            src_tb25 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
 
-        # 25a. Deteksi niat eksekusi wajib jauh lebih luas dari frasa template lama
-        assert "_EXEC_INTENT" in src_tb25, "Daftar niat eksekusi wajib ada sebagai konstanta"
-        assert "_SITE_HINT" in src_tb25, "Penanda nama situs wajib dipakai untuk mendeteksi niat"
-        for phrase in ("bikinin grup", "isi datanya", "masukin data", "inputin", "daftarin"):
-            assert phrase in src_tb25, f"Frasa natural {phrase!r} wajib dikenali sebagai niat eksekusi"
+            # 25a. Deteksi niat eksekusi wajib jauh lebih luas dari frasa template lama
+            assert "_EXEC_INTENT" in src_tb25, "Daftar niat eksekusi wajib ada sebagai konstanta"
+            assert "_SITE_HINT" in src_tb25, "Penanda nama situs wajib dipakai untuk mendeteksi niat"
+            for phrase in ("bikinin grup", "isi datanya", "masukin data", "inputin", "daftarin"):
+                assert phrase in src_tb25, f"Frasa natural {phrase!r} wajib dikenali sebagai niat eksekusi"
 
-        # 25b. Reproduksi: caption natural harus memicu mode eksekusi (dulu cuma analisis lalu diam)
-        exec_calls: List[str] = []
+            # 25b. Reproduksi: caption natural harus memicu mode eksekusi (dulu cuma analisis lalu diam)
+            exec_calls: List[str] = []
 
-        class _OrchExec:
-            state = "IDLE"
-            live_status = "-"
-            chat_messages: List[Dict[str, Any]] = []
-            history: List[Any] = []
-            current_plan: List[Any] = []
-            user_memories: List[str] = []
-            persistent_notes: Dict[str, str] = {}
+            class _OrchExec:
+                state = "IDLE"
+                live_status = "-"
+                chat_messages: List[Dict[str, Any]] = []
+                history: List[Any] = []
+                current_plan: List[Any] = []
+                user_memories: List[str] = []
+                persistent_notes: Dict[str, str] = {}
 
-            class _TS:
-                def get_resumable_context(self, *a: Any, **k: Any) -> Optional[Dict[str, Any]]:
+                class _TS:
+                    def get_resumable_context(self, *a: Any, **k: Any) -> Optional[Dict[str, Any]]:
+                        return None
+
+                task_store = _TS()
+
+                class _B:
+                    page = None
+                    last_chat_ok = True
+
+                    async def classify_intent(self, *a: Any, **k: Any) -> str:
+                        return "chat"
+
+                    async def analyze_media(self, user_prompt: str, filename: str, raw_bytes: bytes, mime_type: str, extracted_text: str = "") -> str:
+                        return "Data kepulangan: 4 orang, tanggal 20 Des 2026."
+
+                brain = _B()
+
+                class _Br:
+                    page = None
+
+                    def _display_url(self, u: str) -> str:
+                        return u
+
+                browser = _Br()
+
+                class _FM:
+                    def save_bytes(self, n: str, b: bytes) -> Dict[str, Any]:
+                        return {"name": n}
+
+                    def read_file(self, n: str, max_chars: int = 20000) -> str:
+                        return "nama,tanggal\\nArif,2026-12-20\\nSiti,2026-12-20\\n"
+
+                file_manager = _FM()
+
+                async def _push_chat(self, role: str, text: str, meta: Any = None) -> None:
+                    self.chat_messages.append({"role": role, "text": text})
+
+                def format_user_memory_block(self) -> str:
+                    return ""
+
+                async def _push_safe(self, role: str, text: str) -> None:
+                    self.chat_messages.append({"role": role, "text": text})
+
+                async def start_goal(self, goal: str) -> None:
+                    exec_calls.append(goal)
+
+                async def stop_goal(self, silent: bool = False) -> None:
                     return None
 
-            task_store = _TS()
+            exec_tg = TelegramBotBridge(state_dir=str(tmp_dir / "exec_state"))
+            exec_tg.token = "123456789:AADummySyntheticToken00000000102"
+            exec_orch = _OrchExec()
+            exec_tg.orchestrator = exec_orch  # type: ignore
+            exec_sent: List[str] = []
 
-            class _B:
-                page = None
-                last_chat_ok = True
+            async def _rec_exec(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
+                exec_sent.append(text)
+                return 1
 
-                async def classify_intent(self, *a: Any, **k: Any) -> str:
-                    return "chat"
+            async def _edit_exec(cid: int, mid: int, text: str, reply_markup: Any = None) -> None:
+                exec_sent.append(text)
 
-                async def analyze_media(self, user_prompt: str, filename: str, raw_bytes: bytes, mime_type: str, extracted_text: str = "") -> str:
-                    return "Data kepulangan: 4 orang, tanggal 20 Des 2026."
+            async def _dl_exec(fid: str) -> bytes:
+                return b"nama,tanggal\nArif,2026-12-20\n"
 
-            brain = _B()
+            exec_tg.send_text = _rec_exec  # type: ignore
+            exec_tg._edit_text = _edit_exec  # type: ignore
+            exec_tg._download_telegram_file = _dl_exec  # type: ignore
 
-            class _Br:
-                page = None
+            await exec_tg._handle_locked_message(
+                888001,
+                888001,
+                {},
+                {
+                    "message_id": 601,
+                    "chat": {"id": 888001},
+                    "from": {"id": 888001},
+                    "document": {"file_id": "DOC1", "file_name": "data_kepulangan.csv", "mime_type": "text/csv"},
+                    "caption": "bikinin grup kepulangan di all indonesia",
+                },
+            )
+            assert exec_calls, (
+                "Caption natural 'bikinin grup kepulangan di all indonesia' WAJIB memicu eksekusi web. "
+                "Bug lama: cuma analisis file lalu diam, user tidak tahu apa-apa."
+            )
+            assert "Gunakan data hasil baca dari file" in exec_calls[0], (
+                f"Data file wajib diwariskan ke tugas web: {exec_calls[0][:160]}"
+            )
 
-                def _display_url(self, u: str) -> str:
-                    return u
+            # 25c. Caption yang murni minta analisis TIDAK boleh memicu eksekusi (jangan salah tembak)
+            exec_calls.clear()
+            await exec_tg._handle_locked_message(
+                888001,
+                888001,
+                {},
+                {
+                    "message_id": 602,
+                    "chat": {"id": 888001},
+                    "from": {"id": 888001},
+                    "document": {"file_id": "DOC2", "file_name": "rangkuman.pdf", "mime_type": "application/pdf"},
+                    "caption": "apa isi file ini",
+                },
+            )
+            assert not exec_calls, f"Caption 'apa isi file ini' TIDAK boleh memicu eksekusi web: {exec_calls}"
 
-            browser = _Br()
-
-            class _FM:
-                def save_bytes(self, n: str, b: bytes) -> Dict[str, Any]:
-                    return {"name": n}
-
-                def read_file(self, n: str, max_chars: int = 20000) -> str:
-                    return "nama,tanggal\\nArif,2026-12-20\\nSiti,2026-12-20\\n"
-
-            file_manager = _FM()
-
-            async def _push_chat(self, role: str, text: str, meta: Any = None) -> None:
-                self.chat_messages.append({"role": role, "text": text})
-
-            def format_user_memory_block(self) -> str:
-                return ""
-
-            async def _push_safe(self, role: str, text: str) -> None:
-                self.chat_messages.append({"role": role, "text": text})
-
-            async def start_goal(self, goal: str) -> None:
-                exec_calls.append(goal)
-
-            async def stop_goal(self, silent: bool = False) -> None:
-                return None
-
-        exec_tg = TelegramBotBridge(state_dir=str(tmp_dir / "exec_state"))
-        exec_tg.token = "123456789:AADummySyntheticToken00000000102"
-        exec_orch = _OrchExec()
-        exec_tg.orchestrator = exec_orch  # type: ignore
-        exec_sent: List[str] = []
-
-        async def _rec_exec(cid: int, text: str, reply_markup: Any = None) -> Optional[int]:
-            exec_sent.append(text)
-            return 1
-
-        async def _edit_exec(cid: int, mid: int, text: str, reply_markup: Any = None) -> None:
-            exec_sent.append(text)
-
-        async def _dl_exec(fid: str) -> bytes:
-            return b"nama,tanggal\nArif,2026-12-20\n"
-
-        exec_tg.send_text = _rec_exec  # type: ignore
-        exec_tg._edit_text = _edit_exec  # type: ignore
-        exec_tg._download_telegram_file = _dl_exec  # type: ignore
-
-        await exec_tg._handle_locked_message(
-            888001,
-            888001,
-            {},
-            {
-                "message_id": 601,
-                "chat": {"id": 888001},
-                "from": {"id": 888001},
-                "document": {"file_id": "DOC1", "file_name": "data_kepulangan.csv", "mime_type": "text/csv"},
-                "caption": "bikinin grup kepulangan di all indonesia",
-            },
-        )
-        assert exec_calls, (
-            "Caption natural 'bikinin grup kepulangan di all indonesia' WAJIB memicu eksekusi web. "
-            "Bug lama: cuma analisis file lalu diam, user tidak tahu apa-apa."
-        )
-        assert "Gunakan data hasil baca dari file" in exec_calls[0], (
-            f"Data file wajib diwariskan ke tugas web: {exec_calls[0][:160]}"
-        )
-
-        # 25c. Caption yang murni minta analisis TIDAK boleh memicu eksekusi (jangan salah tembak)
-        exec_calls.clear()
-        await exec_tg._handle_locked_message(
-            888001,
-            888001,
-            {},
-            {
-                "message_id": 602,
-                "chat": {"id": 888001},
-                "from": {"id": 888001},
-                "document": {"file_id": "DOC2", "file_name": "rangkuman.pdf", "mime_type": "application/pdf"},
-                "caption": "apa isi file ini",
-            },
-        )
-        assert not exec_calls, f"Caption 'apa isi file ini' TIDAK boleh memicu eksekusi web: {exec_calls}"
-
-        record(25, "Tahap 13: File + Caption -> Eksekusi Web Otomatis", True, "Caption natural ('bikinin grup kepulangan di all indonesia') kini memicu eksekusi browser dengan data file diwariskan, sementara caption murni tanya-isi tetap hanya analisis.")
+            record(25, "Tahap 13: File + Caption -> Eksekusi Web Otomatis", True, "Caption natural ('bikinin grup kepulangan di all indonesia') kini memicu eksekusi browser dengan data file diwariskan, sementara caption murni tanya-isi tetap hanya analisis.")
+        except AssertionError as exc:
+            record(25, "Tahap 13: File + Caption -> Eksekusi Web Otomatis", False, str(exc))
+        except Exception as exc:
+            record(25, "Tahap 13: File + Caption -> Eksekusi Web Otomatis", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 26. TAHAP 14: MESIN PENCARI — Yahoo mati, DuckDuckGo diblokir -> BING
         # =====================================================================
-        src_llm26 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
+        try:
+            src_llm26 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
 
-        # 26a. Tidak boleh ada lagi GET ke search.yahoo.com di jalur pencarian
-        assert "search.yahoo.com/search" not in src_llm26, (
-            "Jalur pencarian TIDAK boleh lagi memanggil search.yahoo.com "
-            "(markup berubah -> regex compText tidak match -> bot seolah tidak menemukan apa-apa)"
-        )
-        # 26b. System prompt browser tidak boleh menyuruh AI ke Yahoo
-        assert "https://search.yahoo.com/search?p=" not in src_llm26, (
-            "System prompt browser masih menyuruh AI navigasi ke Yahoo"
-        )
-        assert "html.duckduckgo.com/html/?q=" in src_llm26, (
-            "System prompt browser wajib mengarahkan pencarian ke DuckDuckGo HTML"
-        )
-        # 26c. Helper snippet wajib ada & dipakai di jalur data real-time
-        assert "async def _ddg_snippets" in src_llm26, "Helper _ddg_snippets wajib ada"
-        assert "_ddg_snippets(query" in src_llm26, "Jalur data real-time wajib memakai _ddg_snippets"
+            # 26a. Tidak boleh ada lagi GET ke search.yahoo.com di jalur pencarian
+            assert "search.yahoo.com/search" not in src_llm26, (
+                "Jalur pencarian TIDAK boleh lagi memanggil search.yahoo.com "
+                "(markup berubah -> regex compText tidak match -> bot seolah tidak menemukan apa-apa)"
+            )
+            # 26b. System prompt browser tidak boleh menyuruh AI ke Yahoo
+            assert "https://search.yahoo.com/search?p=" not in src_llm26, (
+                "System prompt browser masih menyuruh AI navigasi ke Yahoo"
+            )
+            assert "html.duckduckgo.com/html/?q=" in src_llm26, (
+                "System prompt browser wajib mengarahkan pencarian ke DuckDuckGo HTML"
+            )
+            # 26c. Helper snippet wajib ada & dipakai di jalur data real-time
+            assert "async def _ddg_snippets" in src_llm26, "Helper _ddg_snippets wajib ada"
+            assert "_ddg_snippets(query" in src_llm26, "Jalur data real-time wajib memakai _ddg_snippets"
 
-        # 26d. Bing wajib jadi sumber utama (DDG membalas 202 "anomaly" ke IP datacenter)
-        assert "async def _bing_links" in src_llm26, "Helper _bing_links wajib ada"
-        assert "_extract_bing_results" in src_llm26, "Parser hasil Bing wajib ada"
-        assert "_decode_bing_redirect" in src_llm26, "Decoder redirect bing.com/ck/a wajib ada"
-        assert "www.bing.com/search" in src_llm26, "Pencarian wajib memakai Bing"
-        assert "_ddg_lite" not in src_llm26, (
-            "DDG Lite sudah mati (202 anomaly) dan tidak boleh dipakai lagi"
-        )
-        src_srch = src_llm26[src_llm26.index("async def _search_with_links"):]
-        src_srch = src_srch[: src_srch.index("async def _bing_links")]
-        assert src_srch.index("www.bing.com/search") < src_srch.index("html.duckduckgo.com"), (
-            "Bing wajib dicoba SEBELUM DuckDuckGo di _search_with_links"
-        )
+            # 26d. Bing wajib jadi sumber utama (DDG membalas 202 "anomaly" ke IP datacenter)
+            assert "async def _bing_links" in src_llm26, "Helper _bing_links wajib ada"
+            assert "_extract_bing_results" in src_llm26, "Parser hasil Bing wajib ada"
+            assert "_decode_bing_redirect" in src_llm26, "Decoder redirect bing.com/ck/a wajib ada"
+            assert "www.bing.com/search" in src_llm26, "Pencarian wajib memakai Bing"
+            assert "_ddg_lite" not in src_llm26, (
+                "DDG Lite sudah mati (202 anomaly) dan tidak boleh dipakai lagi"
+            )
+            src_srch = src_llm26[src_llm26.index("async def _search_with_links"):]
+            src_srch = src_srch[: src_srch.index("async def _bing_links")]
+            assert src_srch.index("www.bing.com/search") < src_srch.index("html.duckduckgo.com"), (
+                "Bing wajib dicoba SEBELUM DuckDuckGo di _search_with_links"
+            )
 
-        # 26e. Bukti hidup: fungsi benar-benar menarik isi dari jaringan
-        _llm26 = importlib.import_module("agent.llm_providers")
-        snips26 = await _llm26._ddg_snippets("harga emas antam hari ini", limit=3, timeout=15.0)
-        assert isinstance(snips26, list) and snips26, f"_ddg_snippets harus mengembalikan hasil nyata, dapat: {snips26}"
-        assert all(s.startswith("- ") for s in snips26), "Format snippet harus diawali '- '"
+            # 26e. Bukti hidup: fungsi benar-benar menarik isi dari jaringan
+            _llm26 = importlib.import_module("agent.llm_providers")
+            snips26 = await _llm26._ddg_snippets("harga emas antam hari ini", limit=3, timeout=15.0)
+            assert isinstance(snips26, list) and snips26, f"_ddg_snippets harus mengembalikan hasil nyata, dapat: {snips26}"
+            assert all(s.startswith("- ") for s in snips26), "Format snippet harus diawali '- '"
 
-        # 26f. URL hasil Bing wajib URL ASLI situs, bukan link redirect bing.com/ck/a
-        links26 = await _llm26._search_with_links("apa itu inflasi", limit=3, timeout=15.0)
-        assert links26, f"_search_with_links harus mengembalikan URL nyata, dapat: {links26}"
-        assert all("bing.com/ck/a" not in u for _t, u in links26), (
-            f"Link redirect Bing bocor ke sistem (tidak bisa dibaca penuh): {links26}"
-        )
-        assert any("wikipedia.org" in u or "http" in u for _t, u in links26), "URL hasil wajib absolut"
+            # 26f. URL hasil Bing wajib URL ASLI situs, bukan link redirect bing.com/ck/a
+            links26 = await _llm26._search_with_links("apa itu inflasi", limit=3, timeout=15.0)
+            assert links26, f"_search_with_links harus mengembalikan URL nyata, dapat: {links26}"
+            assert all("bing.com/ck/a" not in u for _t, u in links26), (
+                f"Link redirect Bing bocor ke sistem (tidak bisa dibaca penuh): {links26}"
+            )
+            assert any("wikipedia.org" in u or "http" in u for _t, u in links26), "URL hasil wajib absolut"
 
-        record(26, "Tahap 14: Mesin Pencari: Yahoo Mati, DDG Diblokir -> BING", True, "Sisa Yahoo dibersihkan. Temuan baru: DuckDuckGo (html & lite) membalas HTTP 202 'anomaly' ke IP datacenter sehingga riset SELALU kosong. Bing dipindah jadi mesin utama (parser b_algo + decode redirect ck/a), DDG jadi cadangan, fallback terakhir Bing/Google News. Diuji dengan jaringan nyata.")
+            record(26, "Tahap 14: Mesin Pencari: Yahoo Mati, DDG Diblokir -> BING", True, "Sisa Yahoo dibersihkan. Temuan baru: DuckDuckGo (html & lite) membalas HTTP 202 'anomaly' ke IP datacenter sehingga riset SELALU kosong. Bing dipindah jadi mesin utama (parser b_algo + decode redirect ck/a), DDG jadi cadangan, fallback terakhir Bing/Google News. Diuji dengan jaringan nyata.")
+        except AssertionError as exc:
+            record(26, "Tahap 14: Mesin Pencari: Yahoo Mati, DDG Diblokir -> BING", False, str(exc))
+        except Exception as exc:
+            record(26, "Tahap 14: Mesin Pencari: Yahoo Mati, DDG Diblokir -> BING", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 27. TAHAP 15: PENCARIAN WEB LEWAT BROWSER SUNGGUHAN (bukan HTTP scrape)
         # =====================================================================
-        src27 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
+        try:
+            src27 = (ROOT / "agent" / "llm_providers.py").read_text(encoding="utf-8")
 
-        # 27a. Pencarian WAJIB lewat Chrome sungguhan, dengan mesin yang bisa dipilih
-        assert "async def search_via_browser" in src27, "search_via_browser wajib ada"
-        assert "SEARCH_ENGINES" in src27, "Daftar mesin pencari wajib terpusat"
-        assert "SEARCH_ORDER" in src27, "Urutan mesin pencari wajib bisa diatur"
-        assert "def set_search_engine" in src27, "Harus bisa ganti mesin (/search)"
-        assert "LAST_VISIBLE_SEARCH" in src27, "State pencarian terakhir wajib dilacak (transparansi)"
-        for _eng in ("google", "bing", "yahoo"):
-            assert f'"{_eng}":' in src27, f"Mesin {_eng} wajib terdaftar"
+            # 27a. Pencarian WAJIB lewat Chrome sungguhan, dengan mesin yang bisa dipilih
+            assert "async def search_via_browser" in src27, "search_via_browser wajib ada"
+            assert "SEARCH_ENGINES" in src27, "Daftar mesin pencari wajib terpusat"
+            assert "SEARCH_ORDER" in src27, "Urutan mesin pencari wajib bisa diatur"
+            assert "def set_search_engine" in src27, "Harus bisa ganti mesin (/search)"
+            assert "LAST_VISIBLE_SEARCH" in src27, "State pencarian terakhir wajib dilacak (transparansi)"
+            for _eng in ("google", "bing", "yahoo"):
+                assert f'"{_eng}":' in src27, f"Mesin {_eng} wajib terdaftar"
 
-        # 27b. KUNCI: bot wajib MENGETIK di kolom pencarian, bukan buka URL hasil.
-        # Membuka URL hasil langsung = diblokir Google ("lalu lintas tidak wajar").
-        assert "async def _type_and_search" in src27, "Fungsi ketik-di-kolom wajib ada"
-        assert "keyboard.press(\"Enter\")" in src27, "Wajib menekan Enter seperti manusia"
-        assert "await box.type(query, delay=90)" in src27, (
-            "Wajib mengetik pelan (delay) supaya tidak terdeteksi bot"
-        )
-        # Prompt browser harus MELARANG buka URL hasil (bukan memerintahkannya)
-        _prompt_line = [ln for ln in src27.split("\n") if "PENCARIAN WEB:" in ln][0]
-        assert "JANGAN" in _prompt_line, "Prompt wajib melarang buka URL hasil langsung"
-        assert "kolom pencarian" in _prompt_line, "Prompt wajib menyuruh ketik di kolom pencarian"
-        assert '"type"' in _prompt_line, "Prompt wajib memakai action type"
-
-        # 27c. Resolver redirect wajib ada (Google /goto, Bing ck/a)
-        assert "async def _resolve_real_url" in src27, "Resolver URL redirect wajib ada"
-        assert "_decode_bing_redirect" in src27, "Decoder redirect Bing wajib ada"
-        assert "/goto" in src27, "Redirect Google /goto wajib ditangani"
-
-        # 27d. Wiring: otak punya akses browser + notifikasi transparan
-        assert "self.browser: Any = None" in src27, "MultiLLMBrain wajib punya atribut browser"
-        assert "search_notice_cb" in src27, "Hook notifikasi pencarian wajib ada (transparansi)"
-        src_orch27 = (ROOT / "agent" / "orchestrator.py").read_text(encoding="utf-8")
-        assert "self.brain.browser = browser" in src_orch27, "Orchestrator wajib menyambungkan browser ke otak"
-        src_tb27 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
-        assert "brain.search_notice_cb" in src_tb27, "Bridge wajib memasang notifikasi pencarian"
-        assert '"/search"' in src_tb27, "Perintah /search wajib ada di Telegram"
-
-        # 27e. Mesin yang terbukti memblokir server TIDAK boleh dipakai sebagai SUMBER.
-        # (boleh disebut di blacklist filter / komentar, tapi tidak boleh di SEARCH_ENGINES)
-        _eng_block = src27[src27.index("SEARCH_ENGINES: Dict[str, Dict[str, str]] = {"):]
-        _eng_block = _eng_block[:_eng_block.index("}")]
-        for _bad in ("duckduckgo", "ecosia", "brave", "startpage"):
-            assert _bad not in _eng_block, (
-                f"Mesin {_bad} memblokir IP server, tidak boleh jadi sumber pencarian"
+            # 27b. KUNCI: bot wajib MENGETIK di kolom pencarian, bukan buka URL hasil.
+            # Membuka URL hasil langsung = diblokir Google ("lalu lintas tidak wajar").
+            assert "async def _type_and_search" in src27, "Fungsi ketik-di-kolom wajib ada"
+            assert "keyboard.press(\"Enter\")" in src27, "Wajib menekan Enter seperti manusia"
+            assert "await box.type(query, delay=90)" in src27, (
+                "Wajib mengetik pelan (delay) supaya tidak terdeteksi bot"
             )
-        assert "_ddg_lite" not in src27, "DDG Lite sudah mati, tidak boleh dipakai"
+            # Prompt browser harus MELARANG buka URL hasil (bukan memerintahkannya)
+            _prompt_line = [ln for ln in src27.split("\n") if "PENCARIAN WEB:" in ln][0]
+            assert "JANGAN" in _prompt_line, "Prompt wajib melarang buka URL hasil langsung"
+            assert "kolom pencarian" in _prompt_line, "Prompt wajib menyuruh ketik di kolom pencarian"
+            assert '"type"' in _prompt_line, "Prompt wajib memakai action type"
 
-        # 27f. BUKTI HIDUP: pencarian lewat Chromium nyata mengembalikan hasil + URL asli
-        _llm27 = importlib.import_module("agent.llm_providers")
-        rows27 = await _llm27.search_via_browser("apa itu inflasi", limit=3)
-        assert rows27, f"search_via_browser wajib mengembalikan hasil nyata, dapat: {rows27}"
-        assert _llm27.LAST_VISIBLE_SEARCH.get("count", 0) > 0, "State pencarian wajib terisi"
-        assert _llm27.LAST_VISIBLE_SEARCH.get("engine") in ("google", "bing", "yahoo"), (
-            f"Mesin yang dipakai wajib tercatat: {_llm27.LAST_VISIBLE_SEARCH}"
-        )
-        for _t27, _u27, _s27 in rows27:
-            assert _u27.startswith("http"), f"URL wajib absolut (redirect belum di-resolve): {_u27}"
-            for _badhost in ("google.com/goto", "bing.com/ck/a", "/search?", "yahoo.com/search"):
-                assert _badhost not in _u27, f"URL masih link mesin pencari: {_u27}"
-            assert len(_t27) > 5, f"Judul wajib terbaca: {_t27!r}"
+            # 27c. Resolver redirect wajib ada (Google /goto, Bing ck/a)
+            assert "async def _resolve_real_url" in src27, "Resolver URL redirect wajib ada"
+            assert "_decode_bing_redirect" in src27, "Decoder redirect Bing wajib ada"
+            assert "/goto" in src27, "Redirect Google /goto wajib ditangani"
 
-        # 27g. Hasil browser wajib masuk ke konteks riset yang dipakai AI
-        ctx27 = await _llm27._research_web("apa itu inflasi", max_items=3)
-        assert ctx27, "Riset wajib mengembalikan konteks"
-        assert "HASIL RISET WEB" in ctx27 and "AKHIR HASIL RISET" in ctx27
-        assert ctx27.count("\n- ") >= 2, f"Riset wajib >=2 sumber: {ctx27[:200]!r}"
+            # 27d. Wiring: otak punya akses browser + notifikasi transparan
+            assert "self.browser: Any = None" in src27, "MultiLLMBrain wajib punya atribut browser"
+            assert "search_notice_cb" in src27, "Hook notifikasi pencarian wajib ada (transparansi)"
+            src_orch27 = (ROOT / "agent" / "orchestrator.py").read_text(encoding="utf-8")
+            assert "self.brain.browser = browser" in src_orch27, "Orchestrator wajib menyambungkan browser ke otak"
+            src_tb27 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+            assert "brain.search_notice_cb" in src_tb27, "Bridge wajib memasang notifikasi pencarian"
+            assert '"/search"' in src_tb27, "Perintah /search wajib ada di Telegram"
 
-        record(27, "Tahap 15: Pencarian Lewat Chrome (Ketik di Kolom, Google/Bing/Yahoo)", True, "Pencarian kini MEMBUKA Chrome sungguhan lalu MENGETIK di kolom pencarian seperti manusia — kunci yang membuat Google lolos (buka URL hasil langsung = diblokir). Redirect Google /goto & Bing ck/a di-resolve jadi URL asli. Mesin bisa diganti lewat /search. DDG/Ecosia/Brave dibuang karena memblokir IP server. User dapat notifikasi tiap browser dibuka untuk mencari.")
+            # 27e. Mesin yang terbukti memblokir server TIDAK boleh dipakai sebagai SUMBER.
+            # (boleh disebut di blacklist filter / komentar, tapi tidak boleh di SEARCH_ENGINES)
+            _eng_block = src27[src27.index("SEARCH_ENGINES: Dict[str, Dict[str, str]] = {"):]
+            _eng_block = _eng_block[:_eng_block.index("}")]
+            for _bad in ("duckduckgo", "ecosia", "brave", "startpage"):
+                assert _bad not in _eng_block, (
+                    f"Mesin {_bad} memblokir IP server, tidak boleh jadi sumber pencarian"
+                )
+            assert "_ddg_lite" not in src27, "DDG Lite sudah mati, tidak boleh dipakai"
+
+            # 27f. BUKTI HIDUP: pencarian lewat Chromium nyata mengembalikan hasil + URL asli
+            _llm27 = importlib.import_module("agent.llm_providers")
+            rows27 = await _llm27.search_via_browser("apa itu inflasi", limit=3)
+            assert rows27, f"search_via_browser wajib mengembalikan hasil nyata, dapat: {rows27}"
+            assert _llm27.LAST_VISIBLE_SEARCH.get("count", 0) > 0, "State pencarian wajib terisi"
+            assert _llm27.LAST_VISIBLE_SEARCH.get("engine") in ("google", "bing", "yahoo"), (
+                f"Mesin yang dipakai wajib tercatat: {_llm27.LAST_VISIBLE_SEARCH}"
+            )
+            for _t27, _u27, _s27 in rows27:
+                assert _u27.startswith("http"), f"URL wajib absolut (redirect belum di-resolve): {_u27}"
+                for _badhost in ("google.com/goto", "bing.com/ck/a", "/search?", "yahoo.com/search"):
+                    assert _badhost not in _u27, f"URL masih link mesin pencari: {_u27}"
+                assert len(_t27) > 5, f"Judul wajib terbaca: {_t27!r}"
+
+            # 27g. Hasil browser wajib masuk ke konteks riset yang dipakai AI
+            ctx27 = await _llm27._research_web("apa itu inflasi", max_items=3)
+            assert ctx27, "Riset wajib mengembalikan konteks"
+            assert "HASIL RISET WEB" in ctx27 and "AKHIR HASIL RISET" in ctx27
+            assert ctx27.count("\n- ") >= 2, f"Riset wajib >=2 sumber: {ctx27[:200]!r}"
+
+            record(27, "Tahap 15: Pencarian Lewat Chrome (Ketik di Kolom, Google/Bing/Yahoo)", True, "Pencarian kini MEMBUKA Chrome sungguhan lalu MENGETIK di kolom pencarian seperti manusia — kunci yang membuat Google lolos (buka URL hasil langsung = diblokir). Redirect Google /goto & Bing ck/a di-resolve jadi URL asli. Mesin bisa diganti lewat /search. DDG/Ecosia/Brave dibuang karena memblokir IP server. User dapat notifikasi tiap browser dibuka untuk mencari.")
+        except AssertionError as exc:
+            record(27, "Tahap 15: Pencarian Lewat Chrome (Ketik di Kolom, Google/Bing/Yahoo)", False, str(exc))
+        except Exception as exc:
+            record(27, "Tahap 15: Pencarian Lewat Chrome (Ketik di Kolom, Google/Bing/Yahoo)", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 28. TAHAP 16: HONEST PROXY VERDICT (jangan bohong soal IP)
         # =====================================================================
-        src28_be = (ROOT / "agent" / "browser_engine.py").read_text(encoding="utf-8")
-        src28_tb = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+        try:
+            src28_be = (ROOT / "agent" / "browser_engine.py").read_text(encoding="utf-8")
+            src28_tb = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
 
-        # 28a. Jangan hardcode negara/penyedia yang bisa salah (dulu bilang 'Singapore' padahal IP di US)
-        assert "Cloud Singapore" not in src28_be, "Ringkasan proxy tidak boleh hardcode negara"
-        assert "Cloud Singapore" not in src28_tb, "Pesan /proxy off tidak boleh hardcode negara"
+            # 28a. Jangan hardcode negara/penyedia yang bisa salah (dulu bilang 'Singapore' padahal IP di US)
+            assert "Cloud Singapore" not in src28_be, "Ringkasan proxy tidak boleh hardcode negara"
+            assert "Cloud Singapore" not in src28_tb, "Pesan /proxy off tidak boleh hardcode negara"
 
-        # 28b. /proxy wajib memberi VERDICT eksplisit (jalan / belum), bukan cuma data mentah
-        assert "VERDICT" in src28_tb, "/proxy wajib menyatakan verdict jelas"
-        assert "PROXY BELUM AKTIF" in src28_tb, "Wajib menyatakan tegas kalau proxy belum aktif"
-        assert "PROXY JALAN" in src28_tb, "Wajib menyatakan tegas kalau proxy jalan"
+            # 28b. /proxy wajib memberi VERDICT eksplisit (jalan / belum), bukan cuma data mentah
+            assert "VERDICT" in src28_tb, "/proxy wajib menyatakan verdict jelas"
+            assert "PROXY BELUM AKTIF" in src28_tb, "Wajib menyatakan tegas kalau proxy belum aktif"
+            assert "PROXY JALAN" in src28_tb, "Wajib menyatakan tegas kalau proxy jalan"
 
-        # 28c. Deteksi datacenter wajib mencakup penyedia cloud umum
-        for _isp in ("railway", "amazon", "google", "azure", "digitalocean", "ovh", "hetzner"):
-            assert _isp in src28_tb, f"Deteksi datacenter wajib mengenali {_isp}"
+            # 28c. Deteksi datacenter wajib mencakup penyedia cloud umum
+            for _isp in ("railway", "amazon", "google", "azure", "digitalocean", "ovh", "hetzner"):
+                assert _isp in src28_tb, f"Deteksi datacenter wajib mengenali {_isp}"
 
-        record(28, "Tahap 16: Verdict Proxy Jujur", True, "Bug teks diperbaiki: dulu bot bilang 'Cloud Singapore' padahal IP-nya United States (Railway). Kini /proxy memberi VERDICT eksplisit: PROXY JALAN (IP Indonesia) atau PROXY BELUM AKTIF (masih datacenter, situs .go.id bakal 403).")
+            record(28, "Tahap 16: Verdict Proxy Jujur", True, "Bug teks diperbaiki: dulu bot bilang 'Cloud Singapore' padahal IP-nya United States (Railway). Kini /proxy memberi VERDICT eksplisit: PROXY JALAN (IP Indonesia) atau PROXY BELUM AKTIF (masih datacenter, situs .go.id bakal 403).")
+        except AssertionError as exc:
+            record(28, "Tahap 16: Verdict Proxy Jujur", False, str(exc))
+        except Exception as exc:
+            record(28, "Tahap 16: Verdict Proxy Jujur", False, f"ERROR: {exc}")
 
         # =====================================================================
         # 29. TAHAP 17: PERFORMA (RAM, CPU, TOKEN VISION) — angka, bukan klaim
@@ -3689,6 +3741,116 @@ async def run_all_11_validation_suites() -> Dict[str, Any]:
             record(40, "Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar", False, str(exc))
         except Exception as exc:
             record(40, "Tahap 28: Isi PDF Scan — Nilai Masuk ke Kolom yang Benar", False, f"ERROR: {exc}")
+
+        # =====================================================================
+        # SUITE 41 — ANTI-BISU SAAT TASK PANJANG
+        #   (a) ping pendek kayak "oy"/"bro"/"tes" harus dibalas langsung,
+        #       nggak ngantre di belakang tugas yang lagi jalan
+        #   (b) watchdog 2 tahap: pesan lembut dulu, laporan jujur belakangan,
+        #       dan pesan lembut TIDAK BOLEH dihitung sebagai jawaban
+        # =====================================================================
+        try:
+            import types as _types41
+            src_tb41 = (ROOT / "agent" / "telegram_bridge.py").read_text(encoding="utf-8")
+
+            # --- A. Jalur cepat ping ada & keluar SEBELUM lock diambil ---
+            assert "_pings" in src_tb41, "Fast-path ping wajib ada (biar 'oy' nggak ngantre)"
+            _i_ping = src_tb41.index("_pings = (")
+            _i_lock = src_tb41.index("lock = self._get_chat_lock(chat_id)")
+            assert _i_ping < _i_lock, "Ping wajib ditangani SEBELUM lock, bukan sesudahnya"
+            _ping_block = src_tb41[_i_ping:src_tb41.index("menu_or_cmd_fast = fast_text in", _i_ping)]
+            for _p in ("oy", "woy", "tes", "ping", "bro", "halo"):
+                assert f'"{_p}"' in _ping_block, f"ping '{_p}' wajib tertangkap jalur cepat"
+            assert "return" in _ping_block, "Jalur cepat ping wajib return, bukan lanjut ke lock"
+            assert 'self.orchestrator.state in ("RUNNING", "WAITING_HUMAN_TAKEOVER")' in _ping_block, (
+                "Ping wajib dibalas saat RUNNING maupun WAITING_HUMAN_TAKEOVER"
+            )
+
+            # --- B. send_text punya sakelar mark_answered ---
+            _sig_i = src_tb41.index("async def send_text")
+            _sig = src_tb41[_sig_i:src_tb41.index(")", _sig_i)]
+            assert "mark_answered" in _sig, "send_text wajib punya sakelar mark_answered"
+            _body = src_tb41[_sig_i:src_tb41.index("async def ", _sig_i + 40)]
+            assert "if mark_answered:" in _body, "penanda 'sudah dibalas' wajib dibungkus if mark_answered"
+
+            # --- C. Fungsional: watchdog beneran jalan (timeout dipendekkan) ---
+            from agent.telegram_bridge import TelegramBotBridge as _TBB41
+
+            class _Stub41:
+                WATCHDOG_SOFT_S = 0.10
+                WATCHDOG_HARD_S = 0.40
+
+                def __init__(self):
+                    self._answered_chat = {}
+                    self._last_update_id = {}
+                    self._run_started_at = 0.0
+                    self.orchestrator = None
+                    self.sent = []
+
+                async def send_text(self, chat_id, text, reply_markup=None, *, mark_answered=True):
+                    # Snapshot bookkeeping SAAT pesan dikirim — jangan dicek belakangan,
+                    # karena tahap-2 memang wajib menandai chat sebagai terjawab.
+                    snapshot = int(self._answered_chat.get(chat_id, 0) or 0)
+                    if mark_answered:
+                        self._answered_chat[chat_id] = int(self._last_update_id.get(chat_id, 0) or 0)
+                    self.sent.append({"text": text, "mark": mark_answered, "answered_at_send": snapshot})
+                    return 1
+
+            _Stub41._silence_watchdog = _TBB41._silence_watchdog
+
+            # C1. Tidak ada jawaban sama sekali -> pesan lembut dulu, lalu laporan jujur
+            st1 = _Stub41()
+            st1._last_update_id[7] = 77
+            await _Stub41._silence_watchdog(st1, 7, 77, {"text": "oy"})
+            assert len(st1.sent) == 2, f"watchdog harus kirim 2 pesan, dapat {len(st1.sent)}"
+            assert st1.sent[0]["mark"] is False, "Pesan tahap-1 TIDAK boleh dihitung sebagai jawaban"
+            assert "⏳" in st1.sent[0]["text"], "Tahap-1 wajib pesan lembut, bukan error"
+            assert st1.sent[0]["answered_at_send"] < 77, (
+                "Saat tahap-1 dikirim, chat belum boleh ditandai terjawab"
+            )
+            # Tahap-2 BOLEH (dan memang harus) menandai chat sebagai terjawab
+            assert st1.sent[1]["mark"] is True, "Tahap-2 adalah jawaban beneran, wajib ditandai"
+            assert "gangguan internal" in st1.sent[1]["text"], (
+                "Kalau mesin tidak running, laporan 45 detik wajib jujur soal gangguan"
+            )
+
+            # C2. Sudah dibalas sebelum 8 detik -> watchdog harus DIAM total
+            st2 = _Stub41()
+            st2._last_update_id[8] = 88
+
+            async def _reply_soon41():
+                await asyncio.sleep(0.03)
+                st2._answered_chat[8] = 88
+
+            asyncio.create_task(_reply_soon41())
+            await _Stub41._silence_watchdog(st2, 8, 88, {"text": "tes"})
+            assert st2.sent == [], f"Watchdog tidak boleh ngegas kalau user sudah dijawab, dapat {st2.sent}"
+
+            # C3. Mesin RUNNING -> laporan status NYATA, bukan nuduh gangguan
+            st3 = _Stub41()
+            st3._last_update_id[9] = 99
+            st3._run_started_at = time.monotonic() - 12
+            st3.orchestrator = _types41.SimpleNamespace(state="RUNNING", live_status="Mengisi form valas")
+            await _Stub41._silence_watchdog(st3, 9, 99, {"text": "oy"})
+            assert len(st3.sent) == 2, "Saat running, watchdog tetap wajib lapor di tahap-2"
+            _hard41 = st3.sent[1]["text"]
+            assert "Masih jalan bro" in _hard41, "Status running wajib dilaporkan apa adanya"
+            assert "gangguan internal" not in _hard41, "Tidak boleh nuduh gangguan padahal mesin jalan"
+            assert "Mengisi form valas" in _hard41, "live_status wajib ikut dilaporkan"
+
+            record(
+                41,
+                "Tahap 29: Anti-Bisu Saat Task Panjang (ping fast-path + watchdog 2 tahap)",
+                True,
+                "Pesan pendek ('oy'/'bro'/'tes') kini dibalas langsung tanpa ngantre di belakang "
+                "tugas panjang; watchdog dua tahap memberi sinyal lembut di 8 detik lalu laporan "
+                "jujur di 45 detik (status nyata saat RUNNING, bukan klaim gangguan), dan pesan "
+                "lembut tidak pernah dihitung sebagai jawaban.",
+            )
+        except AssertionError as exc:
+            record(41, "Tahap 29: Anti-Bisu Saat Task Panjang (ping fast-path + watchdog 2 tahap)", False, str(exc))
+        except Exception as exc:
+            record(41, "Tahap 29: Anti-Bisu Saat Task Panjang (ping fast-path + watchdog 2 tahap)", False, f"ERROR: {exc}")
 
 
 

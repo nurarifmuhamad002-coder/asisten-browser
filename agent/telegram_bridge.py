@@ -707,6 +707,34 @@ class TelegramBotBridge:
                     await self.send_text(chat_id, "✅ Oke sip, gua lanjutin kerjanya!", reply_markup=MAIN_MENU_KB)
                     return
 
+                # JALUR CEPAT PING: pesan pendek casual kayak "oy"/"bro"/"tes" NGGAK BOLEH
+                # ngantre di belakang tugas panjang. Balas status langsung TANPA masuk lock,
+                # biar bot nggak pernah kelihatan bisu cuma gara-gara nunggu task lain.
+                _pings = (
+                    "oy", "oi", "woy", "woi", "halo", "hai", "pagi", "siang", "malam",
+                    "tes", "test", "ping", "bro", "nah", "yoi", "mantap", "cek",
+                    "nyala", "hidup", "salam", "assalamualaikum",
+                )
+                if fast_low in _pings and self.orchestrator.state in ("RUNNING", "WAITING_HUMAN_TAKEOVER"):
+                    import time as _pt
+                    el_s = max(1, int(_pt.monotonic() - self._run_started_at)) if self._run_started_at else 1
+                    if self.orchestrator.state == "WAITING_HUMAN_TAKEOVER":
+                        await self.send_text(
+                            chat_id,
+                            "🔐 Gua lagi nunggu lu selesai login di layar.\n\n"
+                            "Selesai? ketik `lanjut`. Mau lihat layarnya? ketik `/layar`.",
+                            reply_markup=MAIN_MENU_KB,
+                        )
+                    else:
+                        await self.send_text(
+                            chat_id,
+                            f"🟢 Ada bro, gua masih jalan (⏱️ {el_s} detik).\n"
+                            f"📍 Lagi di: {self.orchestrator.live_status}\n\n"
+                            "Tugas lu nggak gua batalin. `/layar` buat ngintip, `stop` buat batal.",
+                            reply_markup=MAIN_MENU_KB,
+                        )
+                    return
+
                 menu_or_cmd_fast = fast_text in (
                     "💬 Ngobrol AI", "📝 Kerjain Tugas Web", "🌐 Buka Web", "📸 Cek Layar",
                     "📂 Daftar File", "🔒 Keamanan", "⏹️ Stop / Menu",
@@ -784,22 +812,63 @@ class TelegramBotBridge:
 
     async def _silence_watchdog(self, chat_id: int, update_id: Optional[int], msg: Dict[str, Any]) -> None:
         """
-        Jaring pengaman terakhir: kalau sebuah pesan masuk tapi TIDAK ADA balasan sama sekali
-        dalam 20 detik, kirim peringatan jujur ke user. Bot tidak boleh pernah diam total.
+        Jaring pengaman anti-bisu, DUA TAHAP (biar bot nggak pernah diem, tapi juga
+        nggak asal ngeriin user pas tugasnya emang lagi lama):
+
+          8 detik  -> pesan LEMBUT "masih mikir". Bukan error. Tandai mark_answered=False
+                      supaya ini dihitung BUKAN jawaban.
+          45 detik -> laporan JUJUR. Kalau mesin emang lagi RUNNING, kasih status nyata
+                      (elapsed + live_status), BUKAN klaim "gangguan internal".
+                      Kalau nggak running, baru bilang kemungkinan gangguan.
         """
+        expected = int(update_id or 0)
+        kind = "foto/file" if any(k in msg for k in ("photo", "document", "voice", "audio")) else "teks"
+        # Bisa dioverride per-instance biar gampang dites (tanpa nunggu 45 detik beneran).
+        soft_s = float(getattr(self, "WATCHDOG_SOFT_S", 8.0))
+        hard_s = float(getattr(self, "WATCHDOG_HARD_S", 45.0))
+
+        def _replied() -> bool:
+            return (self._answered_chat.get(chat_id) or 0) >= expected
+
         try:
-            await asyncio.sleep(20.0)
-            answered = self._answered_chat.get(chat_id)
-            if answered is not None and answered >= (update_id or 0):
+            # ---------------- TAHAP 1: pesan lembut ----------------
+            await asyncio.sleep(soft_s)
+            if _replied():
                 return
-            kind = "foto/file" if any(k in msg for k in ("photo", "document", "voice", "audio")) else "teks"
-            await self.send_text(
-                chat_id,
-                f"⚠️ Pesan {kind} lu masuk tapi belum ada balasan dari sistem selama 20 detik.\n\n"
-                "Kemungkinan lagi ada gangguan internal. Coba kirim ulang, atau ketik /menu buat reset.",
-                reply_markup=MAIN_MENU_KB,
-            )
-            print(f"[telegram] WATCHDOG: update {update_id} tidak dibalas 20s (chat {chat_id})", flush=True)
+            try:
+                await self.send_text(
+                    chat_id,
+                    f"⏳ Pesan {kind}-nya kebaca, lagi gua proses... (udah {int(soft_s)} detik)",
+                    mark_answered=False,
+                )
+            except Exception:
+                pass
+
+            # ---------------- TAHAP 2: laporan jujur ----------------
+            await asyncio.sleep(max(0.0, hard_s - soft_s))
+            if _replied():
+                return
+
+            orch = self.orchestrator
+            running = bool(orch) and getattr(orch, "state", "") == "RUNNING"
+            if running:
+                import time as _t
+                el_s = max(1, int(_t.monotonic() - self._run_started_at)) if self._run_started_at else 45
+                status = str(getattr(orch, "live_status", "") or "masih diproses")
+                body = (
+                    f"⏳ Masih jalan bro (⏱️ {el_s} detik) — ini tugas berat, bukan macet.\n"
+                    f"📍 Lagi di: {status}\n\n"
+                    "Gua terus kerjain sampai kelar. Mau ngintip posisinya? ketik `/layar`.\n"
+                    "Mau batal? ketik `stop`."
+                )
+                print(f"[telegram] WATCHDOG: update {update_id} masih jalan {el_s}s (chat {chat_id})", flush=True)
+            else:
+                body = (
+                    f"⚠️ Pesan {kind} lu masuk tapi belum ada balasan dari sistem selama 45 detik.\n\n"
+                    "Kemungkinan lagi ada gangguan internal. Coba kirim ulang, atau ketik /menu buat reset."
+                )
+                print(f"[telegram] WATCHDOG: update {update_id} tidak dibalas 45s (chat {chat_id})", flush=True)
+            await self.send_text(chat_id, body, reply_markup=MAIN_MENU_KB)
         except Exception:
             pass
 
@@ -2508,15 +2577,25 @@ class TelegramBotBridge:
             remaining = remaining[cut:].lstrip()
         return chunks
 
-    async def send_text(self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]:
+    async def send_text(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        *,
+        mark_answered: bool = True,
+    ) -> Optional[int]:
         if not self.token:
             return None
         chunks = self._split_for_telegram(redact_secrets(text))
         if not chunks:
             chunks = ["(kosong)"]
 
-        # Tandai chat ini SUDAH dibalas (dipakai watchdog anti-bisu)
-        self._answered_chat[chat_id] = int(self._last_update_id.get(chat_id, 0) or 0)
+        # Tandai chat ini SUDAH dibalas (dipakai watchdog anti-bisu).
+        # mark_answered=False dipakai pesan "masih mikir" tahap-1: itu BUKAN jawaban,
+        # jadi watchdog tahap-2 (45 detik) tetap harus jalan kalau memang belum ada jawaban.
+        if mark_answered:
+            self._answered_chat[chat_id] = int(self._last_update_id.get(chat_id, 0) or 0)
 
         first_mid: Optional[int] = None
         for idx, chunk in enumerate(chunks):
